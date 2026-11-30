@@ -1,8 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-// the import worker endpoint checks its own shared secret (scheduled caller, no user session)
-const PUBLIC = ["/login", "/s/", "/api/imports/worker"];
+// the import worker endpoint checks its own shared secret (scheduled caller, no user session);
+// the website activity receiver checks its own HMAC signature (maxtravel.in sender, no user session)
+const PUBLIC = ["/login", "/s/", "/api/imports/worker", "/api/integrations/maxtravel/activity"];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });

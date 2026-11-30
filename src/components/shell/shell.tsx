@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   LayoutDashboard, Briefcase, CheckSquare, Landmark, Users, Truck, BarChart3, Settings, Search, Plus, Bell, Menu as MenuIcon,
-  ChevronsLeft, ChevronsRight, LogOut, UserCircle, X, CornerDownLeft, FileText, Building2, Ticket, type LucideIcon,
+  ChevronsLeft, ChevronsRight, LogOut, UserCircle, X, CornerDownLeft, FileText, Building2, Ticket, Globe, type LucideIcon,
 } from "lucide-react";
 import { cx, Button, Avatar } from "@/components/ui";
 import { Menu } from "@/components/client";
@@ -34,6 +34,7 @@ const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/cases", label: "Cases", icon: Briefcase, count: "cases" as const },
   { href: "/customers", label: "Customers", icon: Users },
+  { href: "/website", label: "Website", icon: Globe },
   { href: "/suppliers", label: "Suppliers", icon: Truck },
   { href: "/accounts", label: "Accounts", icon: Landmark, profit: true },
   { href: "/reports", label: "Reports", icon: BarChart3 },
