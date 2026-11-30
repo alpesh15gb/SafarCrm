@@ -4,6 +4,8 @@
 # Safe to re-run: existing secrets are kept.
 #   bash deploy/setup.sh crm.maxtravel.in
 set -euo pipefail
+# This server defaults to private files (umask 077); Supabase containers must be able to read their mounted files.
+umask 022
 cd "$(dirname "$0")/.."
 DOMAIN="${1:?usage: bash deploy/setup.sh crm.maxtravel.in}"
 . deploy/instance.sh

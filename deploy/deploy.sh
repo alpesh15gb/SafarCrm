@@ -3,6 +3,8 @@
 #   First install:  bash deploy/deploy.sh crm.maxtravel.in
 #   Every update:   bash deploy/deploy.sh
 set -euo pipefail
+# This server defaults to private files (umask 077); Supabase containers must be able to read their mounted files.
+umask 022
 cd "$(dirname "$0")/.."
 
 # 1. get the latest code, then re-run the NEW copy of this script
