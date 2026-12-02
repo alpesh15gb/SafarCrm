@@ -95,7 +95,7 @@ select ok((select v from r where k = 'relink_direct') like '%relink_needs_reason
 select ok(exists (select 1 from public.activity_log where action = 'relink' and entity_id = '00000000-0000-0000-0000-00000000f002'), 'a deliberate relink is recorded');
 select is((select case_id from public.tasks where id = '00000000-0000-0000-0000-00000000f003'), null, 'office tasks stay independent');
 
--- staff B cannot see A's cases: cannot link to them
+-- every staff member sees every case (owner, 2026-11-28 / 2026-12-02): B can open and link to A's cases
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000a2","role":"authenticated"}';
 insert into public.tasks (id, title, assigned_to) values ('00000000-0000-0000-0000-00000000f004', 'B task', '00000000-0000-0000-0000-0000000000a2');
@@ -105,10 +105,10 @@ do $$ begin
 exception when others then insert into r values ('b_link', sqlstate); end $$;
 insert into r select 'b_sees_cases', count(*)::text from public.cases where id in ('00000000-0000-0000-0000-0000000ca5e1', '00000000-0000-0000-0000-0000000ca5e2');
 reset role; reset request.jwt.claims;   -- back to the owner, with no user identity left over
-select is((select v from r where k = 'b_link'), '42501', 'staff cannot link a task to a case they may not open');
-select is((select v from r where k = 'b_sees_cases'), '0', 'and cannot see those cases at all');
+select is((select v from r where k = 'b_link'), 'ok', 'staff can link a task to a case another staff member owns');
+select is((select v from r where k = 'b_sees_cases'), '2', 'and see those cases');
 
--- staff upload: insert an import and read it back in the same statement (what /api/imports does)
+-- ticket imports are the owner's (20261128000001): a staff member cannot create one
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}';
 do $$ declare nid uuid; begin
@@ -118,7 +118,7 @@ do $$ declare nid uuid; begin
   insert into r values ('staff_upload', case when nid is null then 'no id' else 'ok' end);
 exception when others then insert into r values ('staff_upload', sqlerrm); end $$;
 reset role; reset request.jwt.claims;   -- back to the owner, with no user identity left over
-select is((select v from r where k = 'staff_upload'), 'ok', 'staff can create an import and read it back (insert ... returning)');
+select isnt((select v from r where k = 'staff_upload'), 'ok', 'staff cannot create a ticket import');
 
 -- ================================================================== E: ticket import confirm (multi-passenger return)
 insert into public.ticket_imports (id, status, channel, storage_path, file_name, mime, size, sha256, customer_id, uploaded_by, draft, draft_version) values
@@ -137,7 +137,8 @@ insert into r select 'cases_before_import', count(*)::text from public.cases;
 insert into r select 'payments_before', count(*)::text from public.payments;
 
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}';
+-- confirming an import is the owner's (20261128000001)
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000b1","role":"authenticated"}';
 -- a confirmation that fails half-way (after the new person and the new MAX ID were written, the booking to update
 -- doesn't exist) leaves nothing behind
 do $$ begin
@@ -160,6 +161,7 @@ insert into r select 'confirm1', public.confirm_ticket_import('00000000-0000-000
 insert into r select 'confirm_same', public.confirm_ticket_import('00000000-0000-0000-0000-0000000001a1', 3, 'key-good-0001', '{}') ->> 'already_confirmed';
 insert into r select 'confirm_other', public.confirm_ticket_import('00000000-0000-0000-0000-0000000001a1', 3, 'key-other-001', '{}') ->> 'case_id';
 -- staff cannot publish the imported file, or share it
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}';
 do $$ begin
   update public.files set visible_to_client = true where import_id = '00000000-0000-0000-0000-0000000001a1';
   insert into r values ('staff_publish', 'ok');
