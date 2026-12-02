@@ -88,7 +88,7 @@ export async function getOpenItems(id: string): Promise<string[]> {
   return readinessText(await getReadiness(id));
 }
 
-export async function updateCase(id: string, patch: Partial<CaseInput> & { cancel_reason?: string | null; complete_reason?: string }): Promise<ActionResult> {
+export async function updateCase(id: string, patch: Partial<CaseInput> & { cancel_reason?: string | null; complete_reason?: string; close_remark?: string }): Promise<ActionResult> {
   try {
     const sb = await createClient();
     // closing and cancelling each run as one checked transaction in the database
@@ -100,8 +100,15 @@ export async function updateCase(id: string, patch: Partial<CaseInput> & { cance
         const open = readinessText(r.readiness);
         return { ok: false, error: `Can't complete yet: ${open.join("; ")}. Open the case to finish these, or complete it with a reason.` };
       }
+      // a remark typed when nothing was open is kept in the case notes too (with open items it is already the reason there)
+      const remark = patch.close_remark?.trim();
+      if (remark && !r.overridden) {
+        const { data: cur } = await sb.from("cases").select("notes").eq("id", id).single();
+        const stamp = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date()).replace(/\//g, "-");
+        await sb.from("cases").update({ notes: `${cur?.notes ? `${cur.notes}\n` : ""}[${stamp}] Closed. Remarks: ${remark}` }).eq("id", id);
+      }
       const rest = { ...patch };
-      delete rest.status; delete rest.complete_reason;
+      delete rest.status; delete rest.complete_reason; delete rest.close_remark;
       if (Object.keys(rest).length) return updateCase(id, rest);
       return { ok: true, message: r.overridden ? "Completed. The open items and your reason are in the activity history." : "Completed" };
     }

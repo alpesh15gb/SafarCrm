@@ -60,6 +60,10 @@ export async function POST(req: Request) {
       } else {
         base = [c.max_id, kind === "other" ? slug(file.name.replace(/\.[^.]+$/, "")) : kind[0].toUpperCase() + kind.slice(1)].filter(Boolean).join("_");
       }
+      // the file keeps the name it was uploaded with (owner, 2026-12-02: "Flight_…" hid which file it was); the made-up
+      // name is only used when the original has no usable characters. A repeated name gets _2, _3 below.
+      const own = file.name.replace(/\.[^.]+$/, "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+      if (own) base = own;
       const replaces = String(fd.get("replaces") ?? "");
       const uploadId = target === "line" && !replaces ? String(fd.get("upload_id") ?? "") : "";
       if (uploadId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uploadId)) return err("Invalid upload ID.");

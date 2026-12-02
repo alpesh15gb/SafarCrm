@@ -37,11 +37,8 @@ export function CaseHeaderControls({ kase }: { kase: {
     if (to === "cancelled" && me.role !== "boss") return;
     if (to === "cancelled") { setReason(""); setCancelOpen(true); return; }
     if (to === "completed") {
-      // show what is still open before closing
-      getReadiness(kase.id).then((r) => {
-        if (r.blockers.length || r.loose_ends.length) { setCloseWhy(""); setClosing(r); }
-        else run(() => updateCase(kase.id, { status: "completed" }), { success: "Stage: Completed" });
-      });
+      // always ask, with an optional remark (owner, 2026-12-02); what is still open is listed in the same window
+      getReadiness(kase.id).then((r) => { setCloseWhy(""); setClosing(r); });
       return;
     }
     run(() => updateCase(kase.id, { status: to }), { success: `Stage: ${STATUS_LABEL[to]}` });
@@ -68,6 +65,7 @@ export function CaseHeaderControls({ kase }: { kase: {
               <button type="button" onClick={() => { setWaitWhy(""); setWaitUntil(""); setWaitFor("waiting_customer"); }}>Waiting on the customer…</button>
               <button type="button" onClick={() => { setWaitWhy(""); setWaitUntil(""); setWaitFor("waiting_supplier"); }}>Waiting on a supplier…</button>
             </>}
+        {!["completed", "cancelled"].includes(kase.status) && <button type="button" onClick={() => changeStage("completed")}>Close case…</button>}
         {me.role === "boss" && kase.status !== "cancelled" && <button type="button" onClick={() => changeStage("cancelled")}>Cancel case…</button>}
         {me.role === "boss" && <button type="button" className="text-red-600" onClick={() => setDelOpen(true)}>Delete case</button>}
       </Menu>
@@ -93,13 +91,13 @@ export function CaseHeaderControls({ kase }: { kase: {
       <Dialog
         open={!!closing}
         onClose={() => setClosing(null)}
-        title={`Complete ${kase.max_id}?`}
+        title={`Close ${kase.max_id}?`}
         footer={
           <>
             <Button onClick={() => setClosing(null)}>Not yet</Button>
-            <Button variant="primary" disabled={pending || !closeWhy.trim() || blocked}
-              onClick={() => run(() => updateCase(kase.id, { status: "completed", complete_reason: closeWhy }), { then: () => setClosing(null) })}>
-              Complete anyway
+            <Button variant="primary" disabled={pending || blocked}
+              onClick={() => run(() => updateCase(kase.id, { status: "completed", complete_reason: closeWhy.trim() || "Closed without remarks", close_remark: closeWhy }), { then: () => setClosing(null) })}>
+              Close case
             </Button>
           </>
         }
@@ -120,9 +118,11 @@ export function CaseHeaderControls({ kase }: { kase: {
           <p className="mb-3 text-[13px] text-muted">Optional follow-ups still open (they don&apos;t stop completion): {closing.optional.map((x) => x.text).join("; ")}.</p>
         )}
         {blocked
-          ? <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-800">Finish the required work first. Only the boss can complete a case past required work.</p>
-          : <p className="mb-3 text-[13px] text-muted">Best is to finish these first. If the case really is done, give a reason. It is saved in the case notes and the activity history.</p>}
-        <Field label="Reason" required><input className="field" autoFocus disabled={blocked} value={closeWhy} onChange={(e) => setCloseWhy(e.target.value)} placeholder="Supplier confirmed by email; payment settled in cash" /></Field>
+          ? <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-800">Finish the required work first. Only the boss can close a case past required work.</p>
+          : !!(closing?.blockers.length || closing?.loose_ends.length) && <p className="mb-3 text-[13px] text-muted">Best is to finish these first, but you can close the case now.</p>}
+        <Field label="Remarks" hint="Optional. Saved in the case notes and the activity history.">
+          <input className="field" autoFocus disabled={blocked} value={closeWhy} onChange={(e) => setCloseWhy(e.target.value)} placeholder="Trip done, client happy" />
+        </Field>
       </Dialog>
       <Dialog
         open={!!waitFor}
