@@ -227,6 +227,9 @@ function LineDialog({ open, onClose, caseId, line, service: initService, travell
   // the ticket, voucher, policy or visa form picked in the form: uploaded onto the booking when it is saved
   const [file, setFile] = useState<File | null>(null);
   const [fileErr, setFileErr] = useState("");
+  // a return journey often has its own ticket (owner, 2026-12-02): picked here too, both go on the same booking
+  const [ret, setRet] = useState<File | null>(null);
+  const [retErr, setRetErr] = useState("");
   // flight, rail and bus ask when the client travels (owner, 2026-11-28): saved as the case's From and To dates, which
   // feed Departures, web check-in alerts and the dashboard. Nothing else about the journey is typed in.
   const [go, setGo] = useState("");
@@ -255,7 +258,7 @@ function LineDialog({ open, onClose, caseId, line, service: initService, travell
     setGo(trip.start ?? ""); setBack(trip.end ?? "");
     setAddSup(null);
     setTried(false);
-    setFile(null); setFileErr("");
+    setFile(null); setFileErr(""); setRet(null); setRetErr("");
   }, [open, line?.id, initService]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const num = amount;
@@ -289,12 +292,12 @@ function LineDialog({ open, onClose, caseId, line, service: initService, travell
   const unpriced = !m.selling_price.trim() && !m.supplier_cost.trim();
   // a booking with its ticket attached is booked; without one it waits as Pending (a visa is decided by its own steps)
   const saveStatus = service === "visa" ? "pending"
-    : line ? (line.status === "pending" && file ? "confirmed" : line.status)
-    : file ? "confirmed" : "pending";
-  const uploadTo = async (lineId: string) => {
-    if (!file) return null;
+    : line ? (line.status === "pending" && (file || ret) ? "confirmed" : line.status)
+    : file || ret ? "confirmed" : "pending";
+  const picked = [file, travels ? ret : null].filter((f): f is File => !!f);
+  const uploadTo = async (lineId: string, f: File) => {
     const fd = new FormData();
-    fd.append("target", "line"); fd.append("case_id", caseId); fd.append("line_id", lineId); fd.append("kind", DEFAULT_KIND[service]); fd.append("file", file);
+    fd.append("target", "line"); fd.append("case_id", caseId); fd.append("line_id", lineId); fd.append("kind", DEFAULT_KIND[service]); fd.append("file", f);
     const r = await fetch("/api/upload", { method: "POST", body: fd });
     if (r.ok) return null;
     const j = await r.json().catch(() => ({}));
@@ -318,13 +321,15 @@ function LineDialog({ open, onClose, caseId, line, service: initService, travell
           : withoutEmptyFlightLegs(service, tickets.length ? { ...d, tickets: tickets.filter((t) => !t.customer_id || trav.includes(t.customer_id)) } : d),
         visible_to_client: visible,
       });
-        if (!r.ok || !file) return r;
+        if (!r.ok || !picked.length) return r;
         const ids = "ids" in r && Array.isArray(r.ids) ? r.ids : r.data?.id ? [r.data.id] : [];
         for (const id of ids) {
-          const err = await uploadTo(id);
-          if (err) return { ok: false as const, error: `The booking is saved, but the file was not uploaded: ${err} Drop it on the booking card.` };
+          for (const f of picked) {
+            const err = await uploadTo(id, f);
+            if (err) return { ok: false as const, error: `The booking is saved, but ${f.name} was not uploaded: ${err} Drop it on the booking card.` };
+          }
         }
-        return { ...r, message: `${r.message ?? "Booking saved"}. ${file.name} attached${saveStatus === "confirmed" && !line ? "; marked Confirmed" : ""}.` };
+        return { ...r, message: `${r.message ?? "Booking saved"}. ${picked.map((f) => f.name).join(" and ")} attached${saveStatus === "confirmed" && !line ? "; marked Confirmed" : ""}.` };
       },
       { then: () => onClose() },
     );
@@ -389,6 +394,12 @@ function LineDialog({ open, onClose, caseId, line, service: initService, travell
             <Field label="Return date" hint="Leave empty for a one-way trip">
               <input type="date" className="field" min={go || undefined} value={back} onChange={(e) => setBack(e.target.value)} />
             </Field>
+            <div className="sm:col-span-2">
+              <Field label="Return ticket" hint="Optional: only if the return journey has its own ticket">
+                <TicketPick file={ret} onPick={(x, err) => { setRet(x); setRetErr(err); }} />
+                {retErr && <p className="mt-1 text-xs text-red-700">{retErr}</p>}
+              </Field>
+            </div>
           </div>
         )}
         {/* no traveller picker (owner, 2026-11-18): a booking is for everyone on the case; a visa is still one file each */}

@@ -20,8 +20,9 @@ const ATTACH_LABEL: Record<Service, string> = {
   flight: "Attach ticket", hotel: "Attach voucher", visa: "Attach visa document", insurance: "Attach policy",
   rail: "Attach ticket", bus: "Attach ticket", other: "Attach document",
 };
-type Upload = CaseCreation["bookings"][number] & { file: File | null; key: string; attached?: boolean; error?: string };
+type Upload = CaseCreation["bookings"][number] & { file: File | null; key: string; slot: "main" | "return"; attached?: boolean; error?: string };
 
+const TRAVEL: Service[] = ["flight", "rail", "bus"];
 const confirmsWithFile = (service: Service) => ["ticket", "voucher", "policy"].includes(DEFAULT_KIND[service]);
 
 async function finishUpload(caseId: string, upload: Upload): Promise<Upload> {
@@ -57,7 +58,6 @@ export function NewCaseForm({ onDone, onSavingChange, preset, compact }: {
   onDone: (c: CaseCreation) => void; onSavingChange?: (saving: boolean) => void; preset?: Record<string, unknown>; compact?: boolean;
 }) {
   const { me, staff } = useApp();
-  const showMoney = me.role === "boss";
   const { run, pending } = useAction();
   const [customer, setCustomer] = useState<Picked | null>((preset?.customer as Picked) ?? null);
   const [adding, setAdding] = useState<string | null>(null);
@@ -73,6 +73,8 @@ export function NewCaseForm({ onDone, onSavingChange, preset, compact }: {
   const [services, setServices] = useState<Service[]>([]);
   const [prices, setPrices] = useState<Partial<Record<Service, BookingPrice<string>>>>({});
   const [files, setFiles] = useState<Partial<Record<Service, File | null>>>({});
+  // the return journey's own ticket, when it has one (owner, 2026-12-02): attached to the same booking
+  const [returns, setReturns] = useState<Partial<Record<Service, File | null>>>({});
   const [fileErrors, setFileErrors] = useState<Partial<Record<Service, string>>>({});
   const [created, setCreated] = useState<CaseCreation | null>(null);
   const [uploads, setUploads] = useState<Upload[]>([]);
@@ -124,14 +126,17 @@ export function NewCaseForm({ onDone, onSavingChange, preset, compact }: {
             customer_id: customer?.id ?? "", title: finalTitle, destination: dest, travel_start: start, travel_end: end || null,
             lead_source: lead, assigned_to: assigned, traveller_ids: travellers, notes: want,
             // the ticket file and the prices only: no PNR, cabin or flight legs typed in (owner, 2026-11-18, again 2026-11-28)
-            bookings: services.map((service) => ({ service, details: {}, pricing: showMoney ? prices[service] : undefined })),
+            bookings: services.map((service) => ({ service, details: {}, pricing: prices[service] })),
           }, requestKey);
           if (!result.ok) { setFormError(result.error); return result; }
           if (!result.data) return { ok: false as const, error: "The case could not be opened. Try again." };
           kase = result.data;
           queue = kase.bookings.flatMap((line) => {
-            const file = files[line.service];
-            return file ? [{ ...line, file, key: crypto.randomUUID() }] : [];
+            const file = files[line.service], back = TRAVEL.includes(line.service) ? returns[line.service] : null;
+            return [
+              ...(file ? [{ ...line, file, key: crypto.randomUUID(), slot: "main" as const }] : []),
+              ...(back ? [{ ...line, file: back, key: crypto.randomUUID(), slot: "return" as const }] : []),
+            ];
           });
           setCreated(kase);
           setUploads(queue);
@@ -158,10 +163,10 @@ export function NewCaseForm({ onDone, onSavingChange, preset, compact }: {
       <p className="text-sm font-medium">{created.max_id} created</p>
       {pending ? <p role="status" className="text-sm text-muted">Attaching files…</p> : <>
         {uploads.map((upload) => (
-          <div key={upload.id} className="space-y-2 rounded-lg border border-line p-3">
-            <p className="text-sm font-medium">{SERVICE_LABEL[upload.service]}</p>
+          <div key={`${upload.id}-${upload.slot}`} className="space-y-2 rounded-lg border border-line p-3">
+            <p className="text-sm font-medium">{SERVICE_LABEL[upload.service]}{upload.slot === "return" ? " · return ticket" : ""}</p>
             {upload.attached ? <p className="text-sm text-muted">{upload.file?.name} attached</p> : (
-              <TicketPick file={upload.file} onPick={(file, error) => setUploads((items) => items.map((item) => item.id === upload.id
+              <TicketPick file={upload.file} onPick={(file, error) => setUploads((items) => items.map((item) => item.id === upload.id && item.slot === upload.slot
                 ? { ...item, file, key: file === item.file ? item.key : crypto.randomUUID(), error }
                 : item))} />
             )}
@@ -269,11 +274,21 @@ export function NewCaseForm({ onDone, onSavingChange, preset, compact }: {
               <p className="text-xs text-muted">PDF, JPG or PNG up to 10 MB.{files[service] && confirmsWithFile(service) ? " Attaching this file marks the booking Confirmed." : ""}</p>
             )}
           </div>
-          {showMoney && <div className="rounded-lg border border-line p-3">
+          {TRAVEL.includes(service) && (
+            <div className="space-y-1">
+              <p className="text-[13px] font-medium">Return ticket <span className="font-normal text-muted">(optional, only if the return has its own ticket)</span></p>
+              <TicketPick file={returns[service] ?? null} onPick={(file, error) => {
+                setReturns((f) => ({ ...f, [service]: file }));
+                setFileErrors((errors) => ({ ...errors, [service]: error }));
+              }} />
+            </div>
+          )}
+          {/* staff enter prices too (owner, 2026-12-02) */}
+          <div className="rounded-lg border border-line p-3">
             <BookingPriceFields visa={service === "visa"} perPerson={service === "visa" && travellers.length > 1}
               showCommission={me.can_see_profit} price={prices[service] ?? EMPTY_BOOKING_PRICE}
               onChange={(value) => setPrices((p) => ({ ...p, [service]: value }))} />
-          </div>}
+          </div>
         </section>
       ))}
       <Field label="What does the client want?" hint="Number of people, budget, hotel type: whatever they said. Saved in the case notes.">
