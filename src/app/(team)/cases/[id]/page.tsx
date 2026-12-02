@@ -3,12 +3,11 @@ import Link from "next/link";
 import { requireTeam } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { IndianRupee, Layers, TrendingUp, Wallet, Receipt } from "lucide-react";
-import { Avatar, Card, IconChip, Money, PageHeader, ServiceIcon, StatusBadge, Tabs, cx } from "@/components/ui";
+import { Avatar, Card, IconChip, Money, PageHeader, Tabs, cx } from "@/components/ui";
 import type { PaxSource } from "@/lib/iata";
 
 type PaxRow = PaxSource & { id: string; full_name: string; dob: string | null; passport_expiry: string | null; mobile: string };
 import { MaxId } from "@/components/client";
-import { SERVICE_LABEL } from "@/lib/constants";
 import { fdate, prettyPhone, inr } from "@/lib/format";
 import { CaseHeaderControls } from "./header-controls";
 import { FinishLine, type FinishItem } from "./next-step";
@@ -54,7 +53,8 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const [{ data: money }, { data: travellers }, { data: lines }, { data: lineMoney }, { data: alerts }, { data: finishData }] = await Promise.all([
     showMoney ? sb.from("v_case_money").select("*").eq("case_id", id).single() : Promise.resolve({ data: null }),
     sb.from("case_travellers").select("customer:customers(id, full_name, title, first_name, middle_name, last_name, passport_surname, passport_given_name, gender, dob, passport_expiry, mobile)").eq("case_id", id),
-    (showMoney ? sb.from("booking_lines").select("*, supplier:suppliers(id, name)") : sb.from("v_operational_bookings").select("id, case_id, service, status, reference, traveller_ids, summary, service_date"))
+    // staff add and edit bookings too (owner, 2026-12-02); their screens never get the supplier cost or commission
+    sb.from("booking_lines").select("*, supplier:suppliers(id, name)")
       .eq("case_id", id).order("sort").order("service_date", { nullsFirst: false }).order("created_at"),
     showMoney ? sb.from("v_line_money").select("line_id, billed, sale, cost, profit, margin").eq("case_id", id) : Promise.resolve({ data: [] }),
     // alerts = the open automatic reminders on this case (the Tasks page was removed, owner 2026-11-18)
@@ -64,7 +64,8 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const trav = (travellers ?? []).map((t) => t.customer as unknown as PaxRow);
   const customer = c.customer as { id: string; full_name: string; mobile: string; whatsapp: string | null; email: string | null; family_id: string | null; code: string; customer_type: string };
   const lm = new Map((lineMoney ?? []).map((m) => [m.line_id, m]));
-  const visibleLines = (lines ?? []).map((line) => ({ ...line, ...(showMoney ? { money: lm.get(line.id) } : {}) })) as Line[];
+  const hideCost = (l: Record<string, unknown>) => (me.can_see_profit ? l : { ...l, supplier_cost: null, commission_type: "amount", commission_value: null, commission_amount: null, refund_from_supplier: null, cancellation_charge: null });
+  const visibleLines = (lines ?? []).map((line) => ({ ...hideCost(line), ...(showMoney ? { money: lm.get(line.id) } : {}) })) as Line[];
 
   const profit = money?.profit as number | null;
   const tabs = TABS.filter((entry) => showMoney || !["payments", "activity"].includes(entry.key)).map((t) => ({
@@ -135,16 +136,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           lines={visibleLines}
         />
       )}
-      {tab === "bookings" && (showMoney
-        ? <BookingsLoader caseId={id} lines={visibleLines} travellers={trav} maxId={c.max_id} customer={customer} trip={{ start: c.travel_start, end: c.travel_end }} />
-        : <Card title="Bookings">{visibleLines.length ? <ul className="divide-y divide-line">{visibleLines.map((line) => (
-          <li key={line.id} className="flex flex-wrap items-center gap-3 py-3">
-            <ServiceIcon service={line.service} className="h-4 w-4 text-muted" />
-            <span className="flex-1">{SERVICE_LABEL[line.service]}{line.summary && ` · ${line.summary}`}</span>
-            <span className="text-sm text-muted">{fdate(line.service_date)}</span>
-            <StatusBadge status={line.status} />
-          </li>
-        ))}</ul> : <p className="text-sm text-muted">No bookings yet.</p>}</Card>)}
+      {tab === "bookings" && <BookingsLoader caseId={id} lines={visibleLines} travellers={trav} maxId={c.max_id} customer={customer} trip={{ start: c.travel_start, end: c.travel_end }} />}
       {showMoney && tab === "payments" && <PaymentsLoader caseId={id} lines={visibleLines} money={money} status={c.status} />}
       {tab === "files" && <FilesLoader caseId={id} maxId={c.max_id} customer={customer} travellers={trav.map((t) => ({ id: t.id, full_name: t.full_name }))} lines={visibleLines} />}
       {showMoney && tab === "activity" && <ActivityLoader caseId={id} />}
