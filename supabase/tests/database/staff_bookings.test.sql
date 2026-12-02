@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(6);
+select plan(8);
 
 -- owner, 2026-12-02: every staff member works on every case, bookings and prices included; money records stay the owner's
 insert into auth.users (id, email, raw_app_meta_data) values
@@ -23,6 +23,11 @@ select is((select selling_price from public.booking_lines where case_id = '00000
 update public.booking_lines set selling_price = 10500 where case_id = '00000000-0000-0000-0000-0000001200ca';
 select is((select selling_price from public.booking_lines where case_id = '00000000-0000-0000-0000-0000001200ca'), 10500::numeric, 'staff edit the booking');
 select is((select count(*) from public.payments where case_id = '00000000-0000-0000-0000-0000001200ca'), 0::bigint, 'payments stay owner-only');
+-- a document for a customer the staff member was never assigned: saved and read back in one step, as the upload does
+select lives_ok($$ insert into public.customer_documents (customer_id, doc_type, storage_path, file_name, mime, size)
+  values ('00000000-0000-0000-0000-0000001200c1', 'Passport', 'customers/test/p.pdf', 'p.pdf', 'application/pdf', 10) returning id $$,
+  'staff upload a document for any customer');
+select is((select count(*) from public.customer_documents where customer_id = '00000000-0000-0000-0000-0000001200c1'), 1::bigint, 'staff see that document in the list');
 reset role;
 select is((select actor from public.activity_log where entity = 'booking_line' and case_id = '00000000-0000-0000-0000-0000001200ca' order by created_at desc limit 1),
   '00000000-0000-0000-0000-0000000120a1'::uuid, 'the change log records the staff member who made the change');
