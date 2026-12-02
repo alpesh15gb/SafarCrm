@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(11);
+select plan(12);
 
 create temp table r (k text primary key, v text);
 grant all on r to authenticated;
@@ -24,13 +24,23 @@ insert into public.money_accounts (id, name, kind, last4, opening_balance, openi
   ('00000000-0000-0000-0000-00000000af02', 'Test ICICI card', 'card', '7003', -5000, current_date - 1);
 reset role; reset request.jwt.claims;
 
--- staff cannot add one, but can record a client payment into the bank account
+-- staff cannot add an account
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000ab02","role":"authenticated"}';
 do $$ begin
   insert into public.money_accounts (name, kind) values ('Sneaky', 'cash');
   insert into r values ('staff_add', 'ok');
 exception when others then insert into r values ('staff_add', 'refused'); end $$;
+-- payments are the owner's (20261128000001): staff cannot record one; the owner does
+do $$ begin
+  insert into public.payments (direction, case_id, pay_date, amount, mode, account_id)
+  values ('in', '00000000-0000-0000-0000-00000000ad01', current_date, 20000, 'upi', '00000000-0000-0000-0000-00000000af01');
+  insert into r values ('staff_pay', 'ok');
+exception when others then insert into r values ('staff_pay', 'refused'); end $$;
+reset role; reset request.jwt.claims;
+select is((select v from r where k = 'staff_pay'), 'refused', 'staff cannot record a payment');
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000ab01","role":"authenticated"}';
 insert into public.payments (direction, case_id, pay_date, amount, mode, account_id)
 values ('in', '00000000-0000-0000-0000-00000000ad01', current_date, 20000, 'upi', '00000000-0000-0000-0000-00000000af01');
 reset role; reset request.jwt.claims;

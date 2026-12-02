@@ -91,7 +91,7 @@ insert into r select 'a_sees_b_task', count(*)::text from public.tasks where id 
 insert into r select 'a_sees_b_case_tasks', count(*)::text from public.tasks where case_id = '00000000-0000-0000-0000-0000001ca5e2';
 reset role; reset request.jwt.claims;
 select is((select v from r where k = 'a_sees_b_task'), '1', 'the case owner sees a task given to someone else on their case');
-select is((select v from r where k = 'a_sees_b_case_tasks'), '0', 'staff do not see tasks on a case they cannot open');
+select isnt((select v from r where k = 'a_sees_b_case_tasks'), '0', 'every staff member sees the tasks on a colleague''s case');
 
 -- ---------------------------------------------------------------- reassigning a case moves the owner's open tasks
 insert into public.tasks (id, title, case_id, assigned_to, created_by) values

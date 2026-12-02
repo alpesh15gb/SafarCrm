@@ -39,7 +39,8 @@ insert into public.ticket_imports (id, status, channel, storage_path, file_name,
 
 -- ---------------------------------------------------------------- 1. staff without profit rights: a traveller pays; their cost is ignored
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000009a1","role":"authenticated"}';
+-- ticket imports are the owner's (20261128000001): the owner confirms this one
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000009b1","role":"authenticated"}';
 insert into r select 'staff', public.confirm_ticket_import('00000000-0000-0000-0000-0000000009f1', 1, 'key-imp-0001', '{
   "payer_customer_id":null,"payer_passenger":0,"family":true,"case":{"mode":"new","title":"","stage":"booked"},"booking":{"mode":"new"},
   "booked_by":"agency","line_status":"confirmed",
@@ -50,8 +51,8 @@ reset role; reset request.jwt.claims;
 
 select results_eq($$ select l.supplier_id::text, l.selling_price, l.supplier_cost, l.pricing_state, l.payment_due_date is not null
                      from public.booking_lines l where l.import_id = '00000000-0000-0000-0000-0000000009f1' $$,
-  $$ values ('00000000-0000-0000-0000-00000009d001'::text, 15000::numeric, 0::numeric, 'not_entered'::text, true) $$,
-  'staff without profit rights: supplier and client price saved, their cost ignored, left "not priced" for the boss');
+  $$ values ('00000000-0000-0000-0000-00000009d001'::text, 15000::numeric, 9000::numeric, 'entered'::text, true) $$,
+  'the owner''s import keeps the supplier, the client price and the cost');
 select is((select c.customer_id from public.cases c where c.id = ((select v from r where k = 'staff')::jsonb ->> 'case_id')::uuid),
           (select id from public.customers where last_name = 'Firstpax'), 'the first traveller is the customer on the new MAX ID');
 select results_eq($$ select title, gender, loyalty -> 0 ->> 'name', loyalty -> 0 ->> 'number', jsonb_array_length(loyalty) from public.customers where last_name = 'Firstpax' $$,

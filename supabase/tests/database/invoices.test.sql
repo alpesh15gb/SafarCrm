@@ -27,7 +27,8 @@ select is(private.fy_of('2027-04-01'), '27-28', 'April 2027 starts 27-28');
 
 -- ---------------------------------------------------------------- issue, repeat, nothing left to bill
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002a1","role":"authenticated"}';
+-- invoices are the owner's (20261128000001)
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002b1","role":"authenticated"}';
 insert into r select 'inv1', public.issue_invoice('00000000-0000-0000-0000-0000002ca5e1', 'inv-key-0001') ->> 'number';
 insert into r select 'inv1_again', public.issue_invoice('00000000-0000-0000-0000-0000002ca5e1', 'inv-key-0001') ->> 'number';
 do $$ begin
@@ -44,7 +45,7 @@ reset role; reset request.jwt.claims;
 select ok((select v from r where k = 'inv1') ~ '^TST/\d\d-\d\d/\d{4}$', 'the number is prefix / financial year / four digits');
 select is((select v from r where k = 'inv1_again'), (select v from r where k = 'inv1'), 'a repeated request returns the same invoice');
 select ok((select v from r where k = 'inv_second') like '%invoice_nothing_to_bill%', 'a booking cannot be invoiced twice');
-select is((select v from r where k = 'inv_visible'), '1', 'the case owner sees the invoice');
+select is((select v from r where k = 'inv_visible'), '1', 'the owner sees the invoice');
 select is((select total from public.invoices where request_key = 'inv-key-0001'), 10500.00::numeric, 'the total is the selling price plus GST of priced bookings only');
 select is((select jsonb_array_length(lines) from public.invoices where request_key = 'inv-key-0001'), 1, 'the unpriced booking is not on the invoice');
 select ok((select v from r where k = 'cancel_noreason') like '%invoice_cancel_reason%', 'cancelling needs a reason');
@@ -57,13 +58,13 @@ do $$ begin
   insert into r values ('inv_other', 'issued');
 exception when others then insert into r values ('inv_other', sqlerrm); end $$;
 reset role; reset request.jwt.claims;
-select ok((select v from r where k = 'inv_other') like '%Not allowed%', 'staff who cannot open the case cannot invoice it');
+select ok((select v from r where k = 'inv_other') like '%Owner access required%', 'staff cannot issue invoices');
 
 -- ---------------------------------------------------------------- the invoice is a fixed copy; cancel, then issue again with the next number
 update public.booking_lines set selling_price = 12000 where id = '00000000-0000-0000-0000-0000002b0001';
 select is((select total from public.invoices where request_key = 'inv-key-0001'), 10500.00::numeric, 'changing the booking does not change the issued invoice');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002a1","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002b1","role":"authenticated"}';
 select public.cancel_invoice((select id from public.invoices where request_key = 'inv-key-0001'), 'Price changed');
 insert into r select 'inv2_id', public.issue_invoice('00000000-0000-0000-0000-0000002ca5e1', 'inv-key-0004') ->> 'id';
 insert into r select 'inv2_total', total::text from public.invoices where id = (select v::uuid from r where k = 'inv2_id');

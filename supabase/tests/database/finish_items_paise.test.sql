@@ -31,9 +31,9 @@ select is((select (x ->> 'ok')::boolean from jsonb_array_elements(public.case_fi
 
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000031a1","role":"authenticated"}';
 select is((select x ->> 'text' from jsonb_array_elements(public.case_finish_items('00000000-0000-0000-0000-00000031ca01')) x where x ->> 'key' = 'client'),
-  '₹0.25 still due from the client', 'staff can see the exact client balance');
+  null, 'staff do not see the client balance (payments are the owner''s)');
 select is((select x ->> 'text' from jsonb_array_elements(public.case_finish_items('00000000-0000-0000-0000-00000031ca01')) x where x ->> 'key' = 'supplier'),
-  'Suppliers still to be paid', 'staff without profit rights cannot see the supplier amount');
+  null, 'nor the supplier balance');
 
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000031b1","role":"authenticated"}';
 insert into public.payments (direction, case_id, amount, mode) values

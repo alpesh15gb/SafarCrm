@@ -46,7 +46,10 @@ do $$ begin
   update public.cases set status = 'cancelled' where id = '00000000-0000-0000-0000-0000005ca5e2';
   insert into r values ('a_cancel_direct', 'cancelled');
 exception when others then insert into r values ('a_cancel_direct', sqlerrm); end $$;
-insert into r select 'a_cancel_case', (public.cancel_case('00000000-0000-0000-0000-0000005ca5e2', 'Client changed plans') is not null)::text;
+do $$ begin
+  perform public.cancel_case('00000000-0000-0000-0000-0000005ca5e2', 'Client changed plans');
+  insert into r values ('a_cancel_case', 'cancelled');
+exception when others then insert into r values ('a_cancel_case', sqlerrm); end $$;
 do $$ begin
   perform public.password_changed();
   insert into r values ('a_pw_skip', 'cleared');
@@ -57,10 +60,10 @@ select is((select v from r where k = 'a_supplier_due'), 'hidden', 'staff without
 select is((select v from r where k = 'a_line_cost'), 'hidden', 'nor the cost of a booking');
 select is((select v from r where k = 'a_supdue_tasks'), '0', 'nor "pay supplier" reminders, even on their own case');
 select is((select v from r where k = 'a_own_customer'), '1', 'restricted staff see their own customer');
-select is((select v from r where k = 'a_other_customer'), '0', 'but not a colleague''s customer');
+select is((select v from r where k = 'a_other_customer'), '1', 'and a colleague''s customer too (customers are shared)');
 select is((select v from r where k = 'a_picker'), '•••• 5002', 'the customer search still finds that customer, with a masked mobile');
 select ok((select v from r where k = 'a_cancel_direct') like '%case_cancel_direct%', 'a case cannot be cancelled by writing the stage directly');
-select is((select v from r where k = 'a_cancel_case'), 'true', '"Cancel case" (with its checks) still works');
+select ok((select v from r where k = 'a_cancel_case') like '%Owner access required%', 'cancelling a case is the owner''s');
 select ok((select v from r where k = 'a_pw_skip') like '%permission denied%', 'the browser can no longer clear "must change password" by itself');
 
 -- ---------------------------------------------------------------- the boss: supplier change, advances, refunds

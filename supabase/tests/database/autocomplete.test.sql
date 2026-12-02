@@ -31,7 +31,7 @@ insert into r select 'after_task', status from public.cases where id = (select v
 reset role; reset request.jwt.claims;
 
 select is((select v from r where k = 'after_booking'), 'booked', 'a confirmed booking moves the case to Booked');
-select is((select v from r where k = 'left_after_booking'), 'client,supplier,tasks', 'the case lists what is left: client payment, supplier payment, tasks');
+select is((select v from r where k = 'left_after_booking'), 'tasks', 'staff see what is left that they can act on (payments are the owner''s, so not listed for staff)');
 select is((select v from r where k = 'after_task'), 'booked', 'with money still due, finishing the task does not complete the case');
 select is((select title from public.tasks where case_id = (select v::uuid from r where k = 'case') and auto_key like 'stage:%' and status <> 'done'),
   'Send the tickets and vouchers to the customer', 'Booked adds one step: send the tickets');
