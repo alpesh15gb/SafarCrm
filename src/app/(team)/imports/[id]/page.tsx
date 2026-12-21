@@ -4,7 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { PageHeader, StatusBadge } from "@/components/ui";
 import { emptyDraft, type Draft } from "@/lib/imports/schema";
 import { getProvider } from "@/lib/imports/provider";
-import { ReviewScreen, type ImportRow } from "./review";
+import { ReviewScreen } from "./review";
+import type { ImportRow } from "./review-types";
 
 export const metadata = { title: "Review ticket" };
 
