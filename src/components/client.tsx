@@ -80,7 +80,15 @@ export function Dialog({ open, onClose, title, children, footer, wide, dirty = f
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [asking, setAsking] = useState(false);
+  const keep = useRef<HTMLButtonElement>(null);
   const close = () => { if (dirty) setAsking(true); else onClose(); };
+  // the question takes the cursor; "Keep editing" gives it back to the box being typed in (or the dialog, so Esc still works)
+  useEffect(() => {
+    const d = ref.current, was = document.activeElement;
+    if (!asking || !d) return;
+    keep.current?.focus();
+    return () => { if (d.open) (was instanceof HTMLElement && d.contains(was) ? was : d).focus(); };
+  }, [asking]);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -98,16 +106,17 @@ export function Dialog({ open, onClose, title, children, footer, wide, dirty = f
   return (
     <dialog
       ref={ref}
+      tabIndex={-1}
       onClose={onClose}
       onCancel={(e) => { e.preventDefault(); close(); }}
       // browsers let a second Esc close a dialog without asking the page, so with unsaved input Esc is handled here
       onKeyDown={(e) => {
         if (e.key !== "Escape" || !dirty || e.defaultPrevented || (e.target as HTMLElement).closest("dialog") !== ref.current) return;
         e.preventDefault();
-        setAsking((a) => !a);
+        setAsking(!asking);
       }}
       className={cx(
-        "m-auto max-h-[92vh] w-[calc(100vw-24px)] rounded-2xl border border-black/5 bg-white p-0 text-ink shadow-pop backdrop:bg-gray-900/35 backdrop:backdrop-blur-[3px] open:animate-pop",
+        "m-auto max-h-[92vh] w-[calc(100vw-24px)] rounded-2xl border border-black/5 bg-white p-0 text-ink shadow-pop outline-none backdrop:bg-gray-900/35 backdrop:backdrop-blur-[3px] open:animate-pop",
         wide ? "max-w-3xl" : "max-w-lg",
       )}
     >
@@ -123,7 +132,7 @@ export function Dialog({ open, onClose, title, children, footer, wide, dirty = f
           {asking && dirty ? (
             <div role="alertdialog" aria-label="Discard changes?" className="flex flex-wrap items-center justify-end gap-2 border-t border-amber-200 bg-amber-50 px-5 py-3">
               <p className="mr-auto text-sm text-amber-900"><b>Discard changes?</b> What you typed is not saved.</p>
-              <Button autoFocus onClick={() => setAsking(false)}>Keep editing</Button>
+              <Button ref={keep} onClick={() => setAsking(false)}>Keep editing</Button>
               <Button variant="danger" onClick={() => { setAsking(false); onClose(); }}>Discard</Button>
             </div>
           ) : footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line bg-gray-50/70 px-5 py-3">{typeof footer === "function" ? footer(close) : footer}</div>}
@@ -210,7 +219,7 @@ export function Menu({ trigger, children, align = "right" }: { trigger: ReactNod
   }, [open]);
   // ↓ on the button opens the menu; ↑ ↓ Home End move between its items
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || (e.target as HTMLElement).matches("input, select, textarea")) return;
     e.preventDefault();
     if (!open) { byKeyboard.current = true; setOpen(true); return; }
     const all = items(), at = all.indexOf(document.activeElement as HTMLElement);
