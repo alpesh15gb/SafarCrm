@@ -3,12 +3,11 @@
 import Link from "next/link";
 import { useState } from "react";
 import { CalendarDays, MapPin } from "lucide-react";
-import { Avatar, LossDot, ServiceIcon, StatusBadge, cx } from "@/components/ui";
+import { Avatar, LossDot, ServiceIcon, cx } from "@/components/ui";
 import { useAction } from "@/components/client";
-import { useApp } from "@/components/shell/shell";
 import { updateCase } from "@/actions/cases";
 import { STATUS_LABEL } from "@/lib/constants";
-import { fdate, fdatetime, inr, inrShort } from "@/lib/format";
+import { fdate, inr, inrShort } from "@/lib/format";
 
 export type BoardCase = {
   id: string; max_id: string; title: string; status: string; travel_start: string | null; destination: string | null;
