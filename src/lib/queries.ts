@@ -1,6 +1,7 @@
 import "server-only";
 import { getMe } from "./auth";
 import { createClient } from "./supabase/server";
+import { allRows } from "./supabase/all-rows";
 import { monthRange, todayIST } from "./format";
 
 export const PER_PAGE = 25;
@@ -58,29 +59,29 @@ export async function listCases(sp: SP, all = false) {
   if (sp.work) {
     const { data } = await sb.rpc("cases_by_work", { p_kind: sp.work });
     workIds = ((data ?? []) as unknown as string[]).map(String);
-    if (!workIds.length) workIds = ["00000000-0000-0000-0000-000000000000"];
   }
   // quick chips (owner, 2026-11-18): the few questions the office asks of 50 open cases
   let quickIds: string[] | null = null;
   if (sp.quick === "attention") quickIds = await attentionCaseIds();
   else if (sp.quick === "active") {
     // the cases on the dashboard: trip not over yet, or the client still owes money (owner, 2026-11-18)
-    const { data } = await sb.rpc("dashboard_case_ids");
-    quickIds = ((data ?? []) as { case_id: string }[]).map((r) => r.case_id);
+    quickIds = await activeCaseIds();
   }
   else if (money && sp.quick === "payment") {
-    const { data } = await sb.from("v_case_money").select("case_id").gt("due", 0.009).limit(1000);
-    quickIds = (data ?? []).map((r) => r.case_id as string);
+    quickIds = (await allRows<{ case_id: string }>(() => sb.from("v_case_money").select("case_id").gt("due", 0.009).order("case_id"))).map((r) => r.case_id);
   } else if (sp.quick === "visa") {
-    const { data } = await sb.from("v_operational_bookings").select("case_id").eq("service", "visa").eq("status", "pending").limit(1000);
-    quickIds = Array.from(new Set((data ?? []).map((r) => r.case_id as string)));
+    const visas = await allRows<{ case_id: string }>(() => sb.from("v_operational_bookings").select("case_id").eq("service", "visa").eq("status", "pending").order("id"));
+    quickIds = Array.from(new Set(visas.map((r) => r.case_id)));
   }
   // a number clicked in the dashboard's Running cases boxes (?box=flight.ticketed …): exactly the cases it counted
   if (sp.box) {
     const { loadCaseOverview } = await import("./case-overview-data");
     quickIds = (await loadCaseOverview()).ids[sp.box] ?? [];
   }
-  if (quickIds && !quickIds.length) quickIds = ["00000000-0000-0000-0000-000000000000"];
+  // both lists together, sent in the request body (cases_by_ids): in the web address a few hundred ids are refused, and
+  // the list used to be cut at 300 without saying so
+  const inWork = workIds && new Set(workIds);
+  const ids = quickIds && inWork ? quickIds.filter((id) => inWork.has(id)) : quickIds ?? workIds;
   // the search also finds cases by the customer's name or mobile (looked up first; the case query then matches their ids)
   const term = (sp.q ?? "").replace(/[,()%]/g, "").trim();
   let custIds: string[] = [];
@@ -91,9 +92,7 @@ export async function listCases(sp: SP, all = false) {
     custIds = (data ?? []).map((c) => c.id as string);
   }
   const make = () => {
-  let q = sb.from("cases").select(sel, { count: "exact" });
-  if (workIds) q = q.in("id", workIds);
-  if (quickIds) q = q.in("id", quickIds.slice(0, 300));
+  let q = ids ? sb.rpc("cases_by_ids", { p_ids: ids }, { count: "exact" }).select(sel) : sb.from("cases").select(sel, { count: "exact" });
   if (sp.quick === "starred") q = q.eq("starred", true);
   if (sp.quick === "week") q = q.gte("travel_start", todayIST()).lte("travel_start", todayIST(7));
   if (sp.status === "open") q = q.not("status", "in", "(completed,cancelled)");
@@ -139,8 +138,14 @@ export function endOfTodayIST() {
  *  keeps it to what this person may see. */
 export async function attentionCaseIds() {
   const sb = await createClient();
-  const { data } = await sb.from("tasks").select("case_id").neq("status", "done").lt("due_at", endOfTodayIST()).not("case_id", "is", null).limit(1000);
-  return Array.from(new Set((data ?? []).map((r) => r.case_id as string)));
+  const due = await allRows<{ case_id: string }>(() => sb.from("tasks").select("case_id").neq("status", "done").lt("due_at", endOfTodayIST()).not("case_id", "is", null).order("id"));
+  return Array.from(new Set(due.map((r) => r.case_id)));
+}
+
+/** The cases the dashboard shows (owner, 2026-11-18): until the trip is over, then only while the client owes money. */
+export async function activeCaseIds() {
+  const sb = await createClient();
+  return (await allRows<{ case_id: string }>(() => sb.rpc("dashboard_case_ids").order("case_id"))).map((r) => r.case_id);
 }
 
 /** The open alerts on these cases, soonest first: the list shows the first one and how many more are due. */

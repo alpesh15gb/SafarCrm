@@ -1,7 +1,7 @@
 import Link from "next/link";
 import {
-  IndianRupee, TrendingUp, Wallet, Briefcase, PlaneTakeoff, ListChecks, CalendarClock, Users2, Activity, Layers, ArrowRight,
-  AlertCircle, Clock, PieChart, Stamp, Ticket, Hotel,
+  IndianRupee, TrendingUp, Wallet, Briefcase, PlaneTakeoff, ListChecks, CalendarClock, Users2, Activity, Layers,
+  AlertCircle, Clock, Stamp, Hotel,
 } from "lucide-react";
 import { requireTeam } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
@@ -11,11 +11,14 @@ import { TrendChart } from "@/components/charts";
 import { ActivityList } from "@/components/activity";
 import { NewButton } from "@/components/list-tools";
 import { AlertDoneButton } from "@/components/case-alerts";
-import { CASE_STATUSES, SERVICE_LABEL, SERVICES, STATUS_LABEL, visaStage } from "@/lib/constants";
-import { fdate, inr, inrShort, todayIST } from "@/lib/format";
+import { SERVICE_LABEL, SERVICES, visaStage } from "@/lib/constants";
+import { fdate, inr, todayIST } from "@/lib/format";
 import { RangeValidationError, resolveRange, type RangeSP as SP } from "@/lib/range";
 import { loadCaseOverview } from "@/lib/case-overview-data";
 import { CaseOverviewBoxes } from "@/components/case-overview";
+import { allRows } from "@/lib/supabase/all-rows";
+import { activeCaseIds, byIds, endOfTodayIST } from "@/lib/queries";
+import { ShowAll } from "./show-all";
 
 export const metadata = { title: "Dashboard" };
 
@@ -61,35 +64,37 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const profitOk = me.can_see_profit;
 
   // alerts due by the end of today (IST); staff see the ones on their own cases
-  const endOfToday = new Date(`${todayIST(1)}T00:00:00+05:30`).toISOString();
-  const alertsQ = sb.from("tasks").select(ALERT_SEL).neq("status", "done").lt("due_at", endOfToday).order("due_at");
+  const dueBy = endOfTodayIST();
+  const alertsQ = () => {
+    const q = sb.from("tasks").select(ALERT_SEL).neq("status", "done").lt("due_at", dueBy).order("due_at").order("id");
+    return boss ? q : q.eq("assigned_to", me.id);
+  };
+  // the cases the dashboard shows (owner, 2026-11-18): until the trip is over, then only while the client owes money
+  const activeQ = activeCaseIds();
+  // one row per departing flight leg, rail or bus journey (outbound and return each count; hotels and visas don't)
+  const departuresQ = sb.rpc("departures", { p_from: todayIST(), p_to: todayIST(7) }).then(({ data }) => (data ?? []) as Dep[]);
   const none = Promise.resolve({ data: null });
-  const [{ data: alertRows }, { data: travel }, money, moneyPrev, trend, { data: pipe }, activity, { data: other }, { data: activeRows }] = await Promise.all([
-    boss ? alertsQ : alertsQ.eq("assigned_to", me.id),
-    // one row per departing flight leg, rail or bus journey (outbound and return each count; hotels and visas don't)
-    sb.rpc("departures", { p_from: todayIST(), p_to: todayIST(7) }),
+  const [alertRows, travel, money, moneyPrev, trend, activity, { data: other }, activeIds, overview] = await Promise.all([
+    allRows<AlertDue>(alertsQ),
+    departuresQ,
     profitOk ? sb.rpc("dashboard_money", { p_from: range.from, p_to: range.to }) : none,
     profitOk ? sb.rpc("dashboard_money", { p_from: prev.from, p_to: prev.to }) : none,
     profitOk ? sb.rpc("dashboard_trend", { p_months: 6 }) : none,
-    sb.rpc("dashboard_pipeline"),
     boss ? sb.from("activity_log").select("*").not("actor", "is", null).order("created_at", { ascending: false }).limit(7) : none,
     sb.rpc("service_dates", { p_from: todayIST(), p_to: todayIST(7) }),
-    // the cases the dashboard shows (owner, 2026-11-18): until the trip is over, then only while the client owes money
-    sb.rpc("dashboard_case_ids"),
+    activeQ,
+    // the Running cases boxes (the case list loads the same figures for ?box=…, so every number matches its list)
+    loadCaseOverview({ activeIds: activeQ, departures: departuresQ }),
   ]);
-  const active = new Set(((activeRows ?? []) as { case_id: string }[]).map((r) => r.case_id));
+  const active = new Set(activeIds);
   const m = money.data as Money | null;
   const mp = moneyPrev.data as Money | null;
   const tr = ((trend.data ?? []) as { month: string; sales: number; profit: number; cases: number }[]).map((r) => ({ ...r, sales: Number(r.sales), profit: Number(r.profit), cases: Number(r.cases) }));
   // an alert on a case that is off the dashboard (trip over, nothing owed) stays on the case, not here
-  const alertsDue = ((alertRows ?? []) as unknown as AlertDue[]).filter((a) => !a.case_id || active.has(a.case_id));
-  type Dep = { case_id: string; max_id: string; customer: string; line_id: string; service: string; dep_date: string; dep_time: string | null; from_code: string | null; to_code: string | null; carrier: string | null; leg: number; legs: number };
-  const trips = ((travel ?? []) as Dep[]).sort((a, b) => (a.dep_date + (a.dep_time ?? "")).localeCompare(b.dep_date + (b.dep_time ?? "")));
-  const otherDates = (other ?? []) as { case_id: string; max_id: string; customer: string; line_id: string; service: string; kind: string; on_date: string; label: string | null }[];
-  const pipeline = (pipe ?? []) as { status: string; cases: number; sale: number; due: number }[];
+  const alertsDue = alertRows.filter((a) => !a.case_id || active.has(a.case_id));
+  const trips = [...travel].sort((a, b) => (a.dep_date + (a.dep_time ?? "")).localeCompare(b.dep_date + (b.dep_time ?? "")));
+  const otherDates = (other ?? []) as OtherDate[];
   const openCases = active.size;
-  // the Running cases boxes (the case list loads the same figures for ?box=…, so every number matches its list)
-  const overview = await loadCaseOverview([...active]);
   const attentionCases = new Set(alertsDue.map((a) => a.case_id ?? a.id)).size;
   const first = me.full_name.split(" ")[0];
   const dateLine = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date());
@@ -125,107 +130,60 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       {/* the workload at a glance: running cases by flights, visas and other bookings (owner, 2026-11-20) */}
       <CaseOverviewBoxes o={overview} />
 
-      {/* what needs doing today comes first; the money figures follow below */}
+      {/* today's work: what needs attention on the left, who is travelling and the visas on the right (owner, 2026-12-21) */}
       <div className="grid gap-5 xl:grid-cols-3">
         {/* left column (2/3) */}
         <div className="min-w-0 space-y-5 xl:col-span-2">
           <NeedsAttention alerts={alertsDue} />
-          {boss ? <PaymentsDue /> : <MyOpenCases userId={me.id} active={[...active]} />}
+          {boss ? <PaymentsDue /> : <MyOpenCases userId={me.id} active={activeIds} />}
         </div>
 
         {/* right column (1/3) */}
         <div className="min-w-0 space-y-5">
-          <Pipeline rows={pipeline} showMoney={profitOk} />
+          <DeparturesCard trips={trips} otherDates={otherDates} />
           <VisaTracker active={active} />
-          <Card title="Departures" sub="Next 7 days" icon={PlaneTakeoff} pad={false} className="scroll-mt-24" >
-            <div id="departures" />
-            {trips.length === 0 ? <p className="p-4 text-sm text-muted">No one is travelling in the next 7 days.</p> : (
-              <ul className="divide-y divide-line">
-                {trips.slice(0, 10).map((l) => {
-                  const d = new Date(l.dep_date + "T00:00:00");
-                  const isToday = l.dep_date === todayIST();
-                  return (
-                    <li key={`${l.line_id}-${l.leg}`}>
-                      <Link href={`/cases/${l.case_id}?tab=bookings`} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-[#fafbfc]">
-                        <span className={cx("flex w-11 shrink-0 flex-col items-center rounded-[10px] py-1 ring-1 ring-inset", isToday ? "bg-coral text-white ring-coral" : "bg-gray-50 ring-line")}>
-                          <span className={cx("text-[10px] font-semibold uppercase", isToday ? "text-white/80" : "text-coral-dark")}>{d.toLocaleDateString("en-IN", { month: "short" })}</span>
-                          <span className="text-[15px] font-semibold leading-tight">{d.getDate()}</span>
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium">{l.customer}</span>
-                          <span className="flex items-center gap-1.5 truncate text-xs text-muted">
-                            <ServiceIcon service={l.service} className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">
-                              {[l.from_code && l.to_code ? `${l.from_code} → ${l.to_code}` : SERVICE_LABEL[l.service as keyof typeof SERVICE_LABEL] ?? "Trip", l.dep_time, l.carrier].filter(Boolean).join(" · ")}
-                              {/* from the case dates (no legs typed on the booking): outbound and return */}
-                              {l.legs > 1 && (l.from_code ? ` · leg ${l.leg} of ${l.legs}` : l.leg === 1 ? " · Departure" : " · Return")}
-                            </span>
-                          </span>
-                        </span>
-                        <span className="font-mono text-[11px] font-semibold text-gray-500">{l.max_id}</span>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {otherDates.length > 0 && (
-              <div className="border-t border-line">
-                <div className="px-4 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">Hotel and visa dates (not departures)</div>
-                <ul className="divide-y divide-line">
-                  {otherDates.slice(0, 6).map((o) => (
-                    <li key={`${o.line_id}-${o.kind}`}>
-                      <Link href={`/cases/${o.case_id}?tab=bookings`} className="flex items-center gap-3 px-4 py-2 text-xs hover:bg-[#fafbfc]">
-                        {o.service === "hotel" ? <Hotel className="h-3.5 w-3.5 text-muted" /> : <Stamp className="h-3.5 w-3.5 text-muted" />}
-                        <span className="w-16 shrink-0 tabular">{fdate(o.on_date)}</span>
-                        <span className="min-w-0 flex-1 truncate">{o.kind === "check_in" ? "Check-in" : o.kind === "check_out" ? "Check-out" : "Appointment"}: {o.label} · {o.customer}</span>
-                        <span className="font-mono font-semibold text-gray-500">{o.max_id}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </Card>
         </div>
       </div>
 
-      {profitOk && m && (
-        <>
-          <div className="mb-3 mt-8 flex flex-wrap items-center justify-between gap-3">
+      {/* the money, for the boss: below the day's work */}
+      {profitOk && (
+        <section aria-label="Business overview" className="mt-8 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Business overview</h2>
               <p className="text-xs text-muted">{range.label} · compared with the previous period</p>
             </div>
             <DateRange />
           </div>
-          <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Kpi label="Sales" value={inr(m.sales)} icon={IndianRupee} tone="blue" delta={mp ? pct(m.sales, mp.sales) : null} sub="vs previous" spark={tr.map((x) => x.sales)} />
-            <Kpi label="Profit (incl. commission)" value={<span className={m.profit < 0 ? "text-red-600" : ""}>{inr(m.profit)}</span>} icon={TrendingUp} tone="green"
-              delta={mp ? pct(m.profit, mp.profit) : null} sub={m.sales ? `${Math.round((m.profit / m.sales) * 1000) / 10}% margin` : "vs previous"} spark={tr.map((x) => x.profit)} />
-            <Kpi label="Due from clients" value={inr(m.due_from_clients)} icon={Wallet} tone="amber" sub="All open balances" />
-            <Kpi label="Supplier cost" value={inr(m.cost)} icon={Layers} tone="violet" delta={mp ? pct(m.cost, mp.cost) : null} deltaGood="down" sub="vs previous" />
+          {m && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <Kpi label="Sales" value={inr(m.sales)} icon={IndianRupee} tone="blue" delta={mp ? pct(m.sales, mp.sales) : null} sub="vs previous" spark={tr.map((x) => x.sales)} />
+              <Kpi label="Profit (incl. commission)" value={<span className={m.profit < 0 ? "text-red-600" : ""}>{inr(m.profit)}</span>} icon={TrendingUp} tone="green"
+                delta={mp ? pct(m.profit, mp.profit) : null} sub={m.sales ? `${Math.round((m.profit / m.sales) * 1000) / 10}% margin` : "vs previous"} spark={tr.map((x) => x.profit)} />
+              <Kpi label="Due from clients" value={inr(m.due_from_clients)} icon={Wallet} tone="amber" sub="All open balances" />
+              <Kpi label="Supplier cost" value={inr(m.cost)} icon={Layers} tone="violet" delta={mp ? pct(m.cost, mp.cost) : null} deltaGood="down" sub="vs previous" />
+            </div>
+          )}
+          <div className="grid gap-5 xl:grid-cols-3">
+            <div className="min-w-0 space-y-5 xl:col-span-2">
+              {tr.length > 0 && (
+                <Card title="Performance" sub="Monthly trend" icon={TrendingUp}>
+                  <TrendChart data={tr} />
+                </Card>
+              )}
+              {boss && m && <StaffBoard rows={m.by_staff} />}
+            </div>
+            <div className="min-w-0 space-y-5">
+              {m && <ProfitByService rows={m.by_service} />}
+              {boss && activity.data && (
+                <Card title="Recent activity" icon={Activity}>
+                  <ActivityList items={activity.data} />
+                </Card>
+              )}
+            </div>
           </div>
-        </>
+        </section>
       )}
-      <div className="grid gap-5 xl:grid-cols-3">
-        <div className="min-w-0 space-y-5 xl:col-span-2">
-          {profitOk && tr.length > 0 && (
-            <Card title="Performance" sub="Monthly trend" icon={TrendingUp}>
-              <TrendChart data={tr} />
-            </Card>
-          )}
-          {boss && m && <StaffBoard rows={m.by_staff} />}
-        </div>
-        <div className="min-w-0 space-y-5">
-          {profitOk && m && <ProfitByService rows={m.by_service} />}
-          {boss && activity.data && (
-            <Card title="Recent activity" icon={Activity}>
-              <ActivityList items={activity.data} />
-            </Card>
-          )}
-        </div>
-      </div>
     </>
   );
 }
@@ -239,36 +197,66 @@ function HeroChip({ href, icon: I, children, hot }: { href: string; icon: typeof
   );
 }
 
-function Pipeline({ rows, showMoney }: { showMoney: boolean; rows: { status: string; cases: number; sale: number; due: number }[] }) {
-  const flow = CASE_STATUSES.filter((s) => s !== "cancelled");
-  const data = flow.map((s) => {
-    const r = rows.find((x) => x.status === s);
-    return { s, n: Number(r?.cases ?? 0), sale: Number(r?.sale ?? 0) };
-  });
-  const max = Math.max(1, ...data.map((d) => d.n));
-  const cancelled = Number(rows.find((x) => x.status === "cancelled")?.cases ?? 0);
+type Dep = { case_id: string; max_id: string; customer: string; line_id: string; service: string; dep_date: string; dep_time: string | null; from_code: string | null; to_code: string | null; carrier: string | null; leg: number; legs: number };
+type OtherDate = { case_id: string; max_id: string; customer: string; line_id: string; service: string; kind: string; on_date: string; label: string | null };
+const DEPARTURES_SHOWN = 10;
+
+/** Who travels in the next 7 days, then the hotel and visa dates. The hero's "N departures" chip jumps here. */
+function DeparturesCard({ trips, otherDates }: { trips: Dep[]; otherDates: OtherDate[] }) {
   return (
-    <Card title="Case pipeline" sub={showMoney ? "Active cases by stage: until the trip is over, or while money is due" : "Active cases by stage"} icon={PieChart} action={<Link href="/cases?view=board" className="inline-flex items-center gap-1 text-xs link">Board <ArrowRight className="h-3 w-3" /></Link>}>
-      <div className="space-y-3">
-        {data.map((d) => (
-          <Link key={d.s} href={`/cases?status=${d.s}`} className="group block" title={`${STATUS_LABEL[d.s]}: ${d.n} cases${showMoney ? `, ${inr(d.sale)} sale value` : ""}`}>
-            <div className="mb-1 flex items-center justify-between text-[13px]">
-              <StatusBadge status={d.s} />
-              <span className="tabular text-muted"><b className="font-semibold text-ink">{d.n}</b>{showMoney && d.sale > 0 && <> · {inrShort(d.sale)}</>}</span>
-            </div>
-            <div className="h-2 overflow-hidden rounded-full bg-gray-100">
-              <div className="h-full rounded-full bg-navy/80 transition-all group-hover:bg-coral" style={{ width: `${(d.n / max) * 100}%`, minWidth: d.n ? 6 : 0 }} />
-            </div>
-          </Link>
-        ))}
-      </div>
-      {cancelled > 0 && <p className="mt-3 text-xs text-muted">{cancelled} cancelled case{cancelled === 1 ? "" : "s"} not shown.</p>}
-    </Card>
+    <div id="departures" className="scroll-mt-24">
+      <Card title="Departures" sub="Next 7 days" icon={PlaneTakeoff} pad={false}>
+        {trips.length === 0 ? <p className="p-4 text-sm text-muted">No one is travelling in the next 7 days.</p> : (
+          <ShowAll total={trips.length} first={DEPARTURES_SHOWN} noun="departures">
+            {trips.map((l) => {
+              const d = new Date(l.dep_date + "T00:00:00");
+              const isToday = l.dep_date === todayIST();
+              return (
+                <li key={`${l.line_id}-${l.leg}`}>
+                  <Link href={`/cases/${l.case_id}?tab=bookings`} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-[#fafbfc]">
+                    <span className={cx("flex w-11 shrink-0 flex-col items-center rounded-[10px] py-1 ring-1 ring-inset", isToday ? "bg-coral text-white ring-coral" : "bg-gray-50 ring-line")}>
+                      <span className={cx("text-[10px] font-semibold uppercase", isToday ? "text-white/80" : "text-coral-dark")}>{d.toLocaleDateString("en-IN", { month: "short" })}</span>
+                      <span className="text-[15px] font-semibold leading-tight">{d.getDate()}</span>
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{l.customer}</span>
+                      <span className="flex items-center gap-1.5 truncate text-xs text-muted">
+                        <ServiceIcon service={l.service} className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">
+                          {[l.from_code && l.to_code ? `${l.from_code} → ${l.to_code}` : SERVICE_LABEL[l.service as keyof typeof SERVICE_LABEL] ?? "Trip", l.dep_time, l.carrier].filter(Boolean).join(" · ")}
+                          {/* from the case dates (no legs typed on the booking): outbound and return */}
+                          {l.legs > 1 && (l.from_code ? ` · leg ${l.leg} of ${l.legs}` : l.leg === 1 ? " · Departure" : " · Return")}
+                        </span>
+                      </span>
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold text-gray-500">{l.max_id}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ShowAll>
+        )}
+        {otherDates.length > 0 && (
+          <div className="border-t border-line">
+            <div className="px-4 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">Hotel and visa dates (not departures)</div>
+            <ul className="divide-y divide-line">
+              {otherDates.slice(0, 6).map((o) => (
+                <li key={`${o.line_id}-${o.kind}`}>
+                  <Link href={`/cases/${o.case_id}?tab=bookings`} className="flex items-center gap-3 px-4 py-2 text-xs hover:bg-[#fafbfc]">
+                    {o.service === "hotel" ? <Hotel className="h-3.5 w-3.5 text-muted" /> : <Stamp className="h-3.5 w-3.5 text-muted" />}
+                    <span className="w-16 shrink-0 tabular">{fdate(o.on_date)}</span>
+                    <span className="min-w-0 flex-1 truncate">{o.kind === "check_in" ? "Check-in" : o.kind === "check_out" ? "Check-out" : "Appointment"}: {o.label} · {o.customer}</span>
+                    <span className="font-mono font-semibold text-gray-500">{o.max_id}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }
-
-// a long list hides what matters: each group shows its first few tasks and links to the rest
-const SHOWN = 6;
 
 type AlertDue = { id: string; title: string; due_at: string | null; case_id: string | null; case: { max_id: string; title: string; customer: { full_name: string } | null } | null; customer: { full_name: string } | null };
 
@@ -351,7 +339,7 @@ async function MyOpenCases({ userId, active }: { userId: string; active: string[
   const sb = await createClient();
   // the same rule as the rest of the dashboard: a completed case with the trip still ahead is listed too
   const { data } = active.length
-    ? await sb.from("cases").select("id, max_id, title, status, travel_start, customer:customers!cases_customer_id_fkey(full_name)").eq("assigned_to", userId).in("id", active.slice(0, 300)).order("travel_start", { nullsFirst: false }).limit(10)
+    ? await sb.rpc("cases_by_ids", { p_ids: active }).select("id, max_id, title, status, travel_start, customer:customers!cases_customer_id_fkey(full_name)").eq("assigned_to", userId).order("travel_start", { nullsFirst: false }).limit(10)
     : { data: [] };
   const rows = (data ?? []) as unknown as { id: string; max_id: string; title: string; status: string; travel_start: string | null; customer: { full_name: string } | null }[];
   return (
@@ -427,12 +415,14 @@ function ProfitByService({ rows }: { rows: { service: string; profit: number; sa
 /** Visa applications still in progress, soonest appointment first. */
 async function VisaTracker({ active }: { active: Set<string> }) {
   const sb = await createClient();
-  const { data } = await sb.from("booking_lines")
-    .select("id, details, case:cases!inner(id, max_id, status, customer:customers!cases_customer_id_fkey(full_name))")
-    .eq("service", "visa").neq("status", "cancelled").neq("case.status", "cancelled").order("service_date", { nullsFirst: false }).limit(60);
+  // only the active cases' visas, a batch of cases at a time, so the count is right however many old visas there are
+  type Visa = { id: string; service_date: string | null; details: Record<string, string>; case: { id: string; max_id: string; customer: { full_name: string } | null } };
+  const data = await byIds<Visa>([...active], (ids) => sb.from("booking_lines")
+    .select("id, service_date, details, case:cases!inner(id, max_id, customer:customers!cases_customer_id_fkey(full_name))")
+    .eq("service", "visa").neq("status", "cancelled").in("case_id", ids) as unknown as PromiseLike<{ data: Visa[] | null; error: { message: string } | null }>);
   const done = ["Approved", "Rejected", "Passport collected"];
-  const rows = ((data ?? []) as unknown as { id: string; details: Record<string, string>; case: { id: string; max_id: string; customer: { full_name: string } | null } }[])
-    .filter((r) => !done.includes(r.details?.application_status) && active.has(r.case.id));
+  const rows = data.filter((r) => !done.includes(r.details?.application_status))
+    .sort((a, b) => (a.service_date ?? "9999").localeCompare(b.service_date ?? "9999"));
   if (!rows.length) return null;
   return (
     <Card title="Visa applications" sub={`${rows.length} in progress`} icon={Stamp} pad={false} action={<Link href="/cases?service=visa&status=open" className="text-xs link">All</Link>}>
