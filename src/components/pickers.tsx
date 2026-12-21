@@ -67,7 +67,8 @@ export function Combo({
               if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, opts.length - 1)); }
               if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
               if (e.key === "Enter" && opts[sel]) { e.preventDefault(); pick(opts[sel]); }
-              if (e.key === "Escape") setOpen(false);
+              // closes the list only, not the dialog the picker is in
+              if (e.key === "Escape" && open) { e.preventDefault(); setOpen(false); }
             }}
           />
           <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />

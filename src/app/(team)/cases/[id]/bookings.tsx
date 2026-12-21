@@ -209,6 +209,11 @@ function blankDetails(s: Service): Record<string, unknown> {
   return {};
 }
 
+// two states of the form are the same when these are; an emptied box counts as never filled
+const filledIn = (o: unknown) => JSON.stringify(o, (_, v) => (v === "" || v === null ? undefined : v));
+const formKey = (supplierId: string | undefined, money: unknown, notes: string, visible: boolean, go: string, back: string) =>
+  filledIn([supplierId ?? "none", money, { notes, go, back }, visible]);
+
 function LineDialog({ open, onClose, caseId, line, service: initService, travellers, trip }: {
   open: boolean; onClose: () => void; caseId: string; line?: Line; service?: Service; travellers: Pax[]; trip: Trip;
 }) {
@@ -235,32 +240,34 @@ function LineDialog({ open, onClose, caseId, line, service: initService, travell
   const [go, setGo] = useState("");
   const [back, setBack] = useState("");
 
+  // what the form opened with, to know whether closing would lose anything
+  const [opened, setOpened] = useState<{ form: string; details: string } | null>(null);
+
   // reset only when the dialog opens or a different booking is opened: a background refresh must never wipe what was typed
   useEffect(() => {
     if (!open) return;
-    if (line) {
-      setService(line.service);
-      setSupplier(line.supplier ? { id: line.supplier.id, label: line.supplier.name } : null);
-      setReference(line.reference ?? ""); setTrav(line.traveller_ids);
-      setD(line.details ?? {});
-      setM({
-        supplier_cost: String(line.supplier_cost ?? ""), selling_price: String(line.selling_price ?? ""), commission_type: line.commission_type,
-        commission_value: String(line.commission_value ?? ""), gst: String(line.gst ?? ""), payment_due_date: line.payment_due_date ?? "", supplier_due_date: line.supplier_due_date ?? "",
-      });
-      setNotes(line.notes ?? ""); setVisible(line.visible_to_client);
-    } else {
-      const s = initService ?? "flight";
-      setService(s); setSupplier(null); setReference(""); setTrav(travellers.map((t) => t.id));
-      setD(blankDetails(s));
-      setM({ supplier_cost: "", selling_price: "", commission_type: "amount", commission_value: "", gst: "", payment_due_date: "", supplier_due_date: "" });
-      setNotes(""); setVisible(true);
-    }
-    setGo(trip.start ?? ""); setBack(trip.end ?? "");
+    const s = line?.service ?? initService ?? "flight";
+    const details = line ? line.details ?? {} : blankDetails(s);
+    const money: typeof m = line ? {
+      supplier_cost: String(line.supplier_cost ?? ""), selling_price: String(line.selling_price ?? ""), commission_type: line.commission_type,
+      commission_value: String(line.commission_value ?? ""), gst: String(line.gst ?? ""), payment_due_date: line.payment_due_date ?? "", supplier_due_date: line.supplier_due_date ?? "",
+    } : { supplier_cost: "", selling_price: "", commission_type: "amount", commission_value: "", gst: "", payment_due_date: "", supplier_due_date: "" };
+    const start = trip.start ?? "", end = trip.end ?? "";
+    setService(s);
+    setSupplier(line?.supplier ? { id: line.supplier.id, label: line.supplier.name } : null);
+    setReference(line?.reference ?? ""); setTrav(line ? line.traveller_ids : travellers.map((t) => t.id));
+    setD(details); setM(money);
+    setNotes(line?.notes ?? ""); setVisible(line ? line.visible_to_client : true);
+    setGo(start); setBack(end);
+    setOpened({ form: formKey(line?.supplier?.id, money, line?.notes ?? "", line ? line.visible_to_client : true, start, end), details: filledIn(details) });
     setAddSup(null);
     setTried(false);
     setFile(null); setFileErr(""); setRet(null); setRetErr("");
-  }, [open, line?.id, initService]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, line?.id, initService]); // eslint-disable-line react-hooks/exhaustive-deps -- see above: not when the booking, travellers or dates refresh
 
+  // choosing another service with nothing filled in is not a change
+  const dirty = !!opened && (formKey(supplier?.id, m, notes, visible, go, back) !== opened.form
+    || filledIn(d) !== (line ? opened.details : filledIn(blankDetails(service))) || !!file || !!ret || addSup !== null);
   const num = amount;
   const isCancelled = line?.status === "cancelled";
   const moneyNow = {
@@ -351,8 +358,8 @@ function LineDialog({ open, onClose, caseId, line, service: initService, travell
 
   const isVisa = service === "visa";
   return (
-    <Dialog open={open} onClose={onClose} wide title={line ? `Edit ${SERVICE_LABEL[service].toLowerCase()} booking` : `Add ${SERVICE_LABEL[service].toLowerCase()} booking`}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={pending} onClick={save}>{line ? "Save booking" : "Add booking"}</Button></>}>
+    <Dialog open={open} onClose={onClose} wide dirty={dirty} title={line ? `Edit ${SERVICE_LABEL[service].toLowerCase()} booking` : `Add ${SERVICE_LABEL[service].toLowerCase()} booking`}
+      footer={(close) => <><Button onClick={close}>Cancel</Button><Button variant="primary" disabled={pending} onClick={save}>{line ? "Save booking" : "Add booking"}</Button></>}>
       <div className="space-y-4">
         {!line && (
           <div className="flex flex-wrap gap-1.5">

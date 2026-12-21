@@ -54,8 +54,8 @@ async function finishUpload(caseId: string, upload: Upload): Promise<Upload> {
   }
 }
 
-export function NewCaseForm({ onDone, onSavingChange, preset, compact }: {
-  onDone: (c: CaseCreation) => void; onSavingChange?: (saving: boolean) => void; preset?: Record<string, unknown>; compact?: boolean;
+export function NewCaseForm({ onDone, onSavingChange, onDirtyChange, preset, compact }: {
+  onDone: (c: CaseCreation) => void; onSavingChange?: (saving: boolean) => void; onDirtyChange?: (dirty: boolean) => void; preset?: Record<string, unknown>; compact?: boolean;
 }) {
   const { me, staff } = useApp();
   const { run, pending } = useAction();
@@ -96,6 +96,14 @@ export function NewCaseForm({ onDone, onSavingChange, preset, compact }: {
     }).catch(() => { if (current) setFormError("Could not load travellers. Select the customer again to retry."); });
     return () => { current = false; };
   }, [customer]);
+  // anything entered that closing would lose (once the case exists, it is saved)
+  const dirty = !created && (adding !== null || customer?.id !== (preset?.customer as Picked | undefined)?.id || services.length > 0 || assigned !== me.id
+    || (!!customer && familyFor === customer.id && travellers.join() !== (family.corporate ? "" : customer.id))
+    || [title, dest, from, start, end, lead, want].some((v) => v.trim() !== ""));
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
   const tick = (id: string, on: boolean) => setTravellers((t) => (on ? [...t, id] : t.filter((x) => x !== id)));
   const travels = services.some((s) => s === "flight" || s === "rail" || s === "bus");
   const toggleService = (s: Service) => setServices((prev) => (prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s]));
@@ -337,12 +345,14 @@ export function NewCaseForm({ onDone, onSavingChange, preset, compact }: {
 export function NewCaseDialog({ open, onClose, preset }: { open: boolean; onClose: () => void; preset?: Record<string, unknown> }) {
   const router = useRouter();
   const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
   return (
-    <Dialog open={open} onClose={() => { if (!busy.current) onClose(); }} title="New case" wide>
+    <Dialog open={open} onClose={() => { if (!busy.current) onClose(); }} title="New case" wide dirty={dirty && !saving}>
       {/* a fresh form each time it opens: the dialog stays on the page, and the form used to keep the customer from the
           first time (opening New case from a second customer's profile still showed the first one) */}
       {open && <NewCaseForm key={String((preset?.customer as { id?: string } | undefined)?.id ?? "none")} preset={preset}
-        onSavingChange={(saving) => { busy.current = saving; }}
+        onSavingChange={(on) => { busy.current = on; setSaving(on); }} onDirtyChange={setDirty}
         onDone={(c) => { onClose(); router.push(`/cases/${c.id}${c.bookings.length ? "?tab=bookings" : ""}`); }} />}
     </Dialog>
   );

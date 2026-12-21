@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useRef, useState, useTransition, type ReactElement, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Copy, X } from "lucide-react";
 import { Button, cx } from "./ui";
@@ -73,8 +73,14 @@ export function useAction() {
 }
 
 // ---------------------------------------------------------------- dialog
-export function Dialog({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+/** `dirty`: something was typed and not saved, so Esc, × and Cancel ask before closing. A footer that has a Cancel button
+ *  takes `close` (footer={(close) => …}) so that button asks too. */
+export function Dialog({ open, onClose, title, children, footer, wide, dirty = false }: {
+  open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode | ((close: () => void) => ReactNode); wide?: boolean; dirty?: boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [asking, setAsking] = useState(false);
+  const close = () => { if (dirty) setAsking(true); else onClose(); };
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -87,11 +93,19 @@ export function Dialog({ open, onClose, title, children, footer, wide }: { open:
     }
     if (!open && d.open) d.close();
   }, [open]);
+  // nothing left to lose (saved, or cleared again), or closed: the question goes away
+  useEffect(() => { if (!open || !dirty) setAsking(false); }, [open, dirty]);
   return (
     <dialog
       ref={ref}
       onClose={onClose}
-      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onCancel={(e) => { e.preventDefault(); close(); }}
+      // browsers let a second Esc close a dialog without asking the page, so with unsaved input Esc is handled here
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !dirty || e.defaultPrevented || (e.target as HTMLElement).closest("dialog") !== ref.current) return;
+        e.preventDefault();
+        setAsking((a) => !a);
+      }}
       className={cx(
         "m-auto max-h-[92vh] w-[calc(100vw-24px)] rounded-2xl border border-black/5 bg-white p-0 text-ink shadow-pop backdrop:bg-gray-900/35 backdrop:backdrop-blur-[3px] open:animate-pop",
         wide ? "max-w-3xl" : "max-w-lg",
@@ -101,12 +115,18 @@ export function Dialog({ open, onClose, title, children, footer, wide }: { open:
         <div className="flex max-h-[92vh] flex-col">
           <div className="flex items-center justify-between border-b border-line px-5 py-4">
             <h2 className="text-[15px] font-semibold tracking-[-0.01em]">{title}</h2>
-            <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-gray-100 hover:text-ink" aria-label="Close">
+            <button type="button" onClick={close} className="rounded-lg p-1.5 text-muted hover:bg-gray-100 hover:text-ink" aria-label="Close">
               <X className="h-4 w-4" />
             </button>
           </div>
           <div data-dialog-body className="overflow-y-auto px-5 py-4">{children}</div>
-          {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line bg-gray-50/70 px-5 py-3">{footer}</div>}
+          {asking && dirty ? (
+            <div role="alertdialog" aria-label="Discard changes?" className="flex flex-wrap items-center justify-end gap-2 border-t border-amber-200 bg-amber-50 px-5 py-3">
+              <p className="mr-auto text-sm text-amber-900"><b>Discard changes?</b> What you typed is not saved.</p>
+              <Button autoFocus onClick={() => setAsking(false)}>Keep editing</Button>
+              <Button variant="danger" onClick={() => { setAsking(false); onClose(); }}>Discard</Button>
+            </div>
+          ) : footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line bg-gray-50/70 px-5 py-3">{typeof footer === "function" ? footer(close) : footer}</div>}
         </div>
       )}
     </dialog>
@@ -171,17 +191,41 @@ export function MaxId({ id, className }: { id: string; className?: string }) {
 export function Menu({ trigger, children, align = "right" }: { trigger: ReactNode; children: ReactNode; align?: "left" | "right" }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const byKeyboard = useRef(false);
+  const items = () => Array.from(list.current?.querySelectorAll<HTMLElement>("a[href], button:not([disabled])") ?? []);
   useEffect(() => {
     if (!open) return;
+    if (byKeyboard.current) list.current?.querySelector<HTMLElement>("a[href], button:not([disabled])")?.focus();
     const h = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setOpen(false);
+      ref.current?.querySelector<HTMLElement>("[aria-haspopup]")?.focus();
+    };
     document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
+    document.addEventListener("keydown", k);
+    return () => { document.removeEventListener("mousedown", h); document.removeEventListener("keydown", k); };
   }, [open]);
+  // ↓ on the button opens the menu; ↑ ↓ Home End move between its items
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    if (!open) { byKeyboard.current = true; setOpen(true); return; }
+    const all = items(), at = all.indexOf(document.activeElement as HTMLElement);
+    const to = e.key === "Home" ? 0 : e.key === "End" || (e.key === "ArrowUp" && at < 0) ? all.length - 1 : at + (e.key === "ArrowDown" ? 1 : -1);
+    all[(to + all.length) % all.length]?.focus();
+  };
   return (
-    <div ref={ref} className="relative">
-      <div onClick={() => setOpen((o) => !o)}>{trigger}</div>
+    <div ref={ref} className="relative" onKeyDown={onKeyDown}>
+      {/* a click made with Enter or Space has no click count */}
+      <div onClick={(e) => { byKeyboard.current = e.detail === 0; setOpen((o) => !o); }}>
+        {isValidElement(trigger) ? cloneElement(trigger as ReactElement<React.AriaAttributes>, { "aria-haspopup": true, "aria-expanded": open }) : trigger}
+      </div>
       {open && (
         <div
+          ref={list}
           onClick={() => setOpen(false)}
           className={cx(
             "animate-pop absolute z-50 mt-1.5 min-w-52 rounded-xl border border-line bg-white p-1 shadow-pop [&>*]:block [&>*]:w-full [&>*]:rounded-lg [&>*]:px-2.5 [&>*]:py-2 [&>*]:text-left [&>*]:text-[13.5px] [&>*:hover]:bg-gray-100/80",
