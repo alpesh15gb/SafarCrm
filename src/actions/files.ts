@@ -1,13 +1,14 @@
 "use server";
 import { createAdmin, createClient } from "@/lib/supabase/server";
-import { fail, type ActionResult } from "@/lib/auth";
+import { fail, getMe, type ActionResult } from "@/lib/auth";
 import { sendMessage, type SendLine } from "@/lib/send-templates";
 
 export async function setFileVisible(id: string, visible: boolean): Promise<ActionResult> {
   try {
     const sb = await createClient();
-    const { error } = await sb.from("files").update({ visible_to_client: visible }).eq("id", id);
+    const { data, error } = await sb.from("files").update({ visible_to_client: visible }).eq("id", id).select("id");
     if (error) throw error;
+    if (!data?.length) return { ok: false, error: "You can't change this file." };
     return { ok: true, message: visible ? "Visible to client" : "Hidden from client" };
   } catch (e) {
     return fail(e);
@@ -83,9 +84,12 @@ export async function sendFileToClient(fileId: string, channel: "whatsapp" | "em
     const sb = await createClient();
     // read through row-level security: only someone who may see the file can send it
     const { data: f } = await sb.from("files")
-      .select("id, file_name, original_name, mime, kind, storage_path, case_id, line:booking_lines(service, status, details, service_date, reference), case:cases(max_id, customer:customers!cases_customer_id_fkey(id, full_name, mobile, whatsapp, email))")
+      .select("id, file_name, original_name, mime, kind, storage_path, case_id, superseded_at, visible_to_client, import_id, replaces_id, line:booking_lines(service, status, details, service_date, reference), case:cases(max_id, customer:customers!cases_customer_id_fkey(id, full_name, mobile, whatsapp, email))")
       .eq("id", fileId).maybeSingle();
     if (!f) return { ok: false, error: "File not found." };
+    // the same rules as a share link (/s/[token] and guard_share_link)
+    if (f.superseded_at) return { ok: false, error: "This ticket has been re-issued. Send the new one instead." };
+    if (!f.visible_to_client && (f.import_id || f.replaces_id) && (await getMe())?.role !== "boss") return fail(new Error("unpublished_file"));
     const kase = f.case as unknown as { max_id: string; customer: { id: string; full_name: string; mobile: string; whatsapp: string | null; email: string | null } | null } | null;
     const cust = kase?.customer ?? null;
     const dest = (to ?? (channel === "whatsapp" ? cust?.whatsapp || cust?.mobile : cust?.email) ?? "").trim();

@@ -165,8 +165,9 @@ export async function setClientView(caseId: string, view: Record<string, boolean
     const me = await getMe();
     if (me?.role !== "boss") return { ok: false, error: "Only the boss can change what clients see." };
     const sb = await createClient();
-    const { error } = await sb.from("cases").update({ client_view: view }).eq("id", caseId);
+    const { data, error } = await sb.from("cases").update({ client_view: view }).eq("id", caseId).select("id");
     if (error) throw error;
+    if (!data?.length) return { ok: false, error: "You can't change this case." };
     return { ok: true, message: "Client view updated" };
   } catch (e) {
     return fail(e);
@@ -210,8 +211,9 @@ export async function setCaseStar(id: string, starred: boolean): Promise<ActionR
     const me = await getMe();
     if (me?.role !== "boss") return { ok: false, error: "Only the boss can star a case." };
     const sb = await createClient();
-    const { error } = await sb.from("cases").update({ starred }).eq("id", id);
+    const { data, error } = await sb.from("cases").update({ starred }).eq("id", id).select("id");
     if (error) throw error;
+    if (!data?.length) return { ok: false, error: "You can't change this case." };
     return { ok: true, message: starred ? "Starred: it stays at the top of the list" : "Star removed" };
   } catch (e) {
     return fail(e);
