@@ -13,7 +13,7 @@ export function ProfileClient({ isBoss }: { isBoss: boolean }) {
   const [code, setCode] = useState("");
 
   const load = async () => { const { data } = await sb.auth.mfa.listFactors(); setFactors((data?.all ?? []).filter((f: { factor_type: string }) => f.factor_type === "totp")); };
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, when the page opens; load() is called again after each change
   const verified = factors.some((f) => f.status === "verified");
 
   return (

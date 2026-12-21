@@ -60,7 +60,7 @@ export function ReviewScreen({ row, initialDraft, isBoss, canSeeProfit, provider
   // a refreshed page with a newer saved draft (worker finished, or someone else saved) replaces ours only if we have no edits
   useEffect(() => {
     if (!dirty && row.draft_version !== version) { setDraft((row.draft as Draft | null) ?? initialDraft); setVersion(row.draft_version); }
-  }, [row.draft_version]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [row.draft_version]); // eslint-disable-line react-hooks/exhaustive-deps -- only when a newer draft arrives, not when our own edits or save change the rest
   useEffect(() => {
     if (!dirty) return;
     const h = (e: BeforeUnloadEvent) => { e.preventDefault(); };
@@ -371,7 +371,8 @@ function MatchAndConfirm({ row, draft, version, dirty, isBoss, canSeeProfit, sav
   const [family, setFamily] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);
 
-  useEffect(() => { setMatches((m) => draft.passengers.map((_, i) => m[i] ?? null)); }, [draft.passengers.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const paxCount = draft.passengers.length;
+  useEffect(() => { setMatches((m) => Array.from({ length: paxCount }, (_, i) => m[i] ?? null)); }, [paxCount]);
   useEffect(() => { if (payerPax !== null && payerPax >= draft.passengers.length) setPayerPax(draft.passengers.length ? 0 : null); }, [draft.passengers.length, payerPax]);
   // tickets carry the agency's own name, so the supplier is never guessed: recent flight suppliers are offered as shortcuts
   useEffect(() => { recentFlightSuppliers().then(setSupplierSugs).catch(() => setSupplierSugs([])); }, []);
@@ -387,11 +388,11 @@ function MatchAndConfirm({ row, draft, version, dirty, isBoss, canSeeProfit, sav
     const prev = prevPayerMobile.current;
     prevPayerMobile.current = payerMobile;
     setMatches((all) => all.map((x, i) => (x?.kind === "new" && !(payer === null && i === payerPax) && (!x.mobile.trim() || x.mobile === prev) ? { ...x, mobile: payerMobile } : x)));
-  }, [payerMobile]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [payerMobile]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the number changes: choosing another payer must not rewrite numbers
   const payerId = payer?.id ?? (payerPaxMatch?.kind === "existing" ? payerPaxMatch.id : null);
   useEffect(() => { if (payerId) suggestCases(payerId).then(setSuggest).catch(() => setSuggest([])); else setSuggest([]); }, [payerId]);
   useEffect(() => { if (caseMode === "existing" && kase) flightLinesOnCase(kase.id).then(setLines); else setLines([]); }, [caseMode, kase]);
-  useEffect(() => { probableDuplicates(draft).then(setDups).catch(() => setDups([])); }, [row.id, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { probableDuplicates(draft).then(setDups).catch(() => setDups([])); }, [row.id, version]); // eslint-disable-line react-hooks/exhaustive-deps -- checked per saved version, not on every key typed
   useEffect(() => { setCompared(false); }, [lineId, bMode]);
   // an itinerary that isn't ticketed yet makes a quoted MAX ID, unless the reviewer chose the stage
   useEffect(() => { if (!stageTouched) setStage(lineStatus === "pending" ? "quoted" : "booked"); }, [lineStatus, stageTouched]);
@@ -666,7 +667,7 @@ function PassengerMatch({ name, ff, pays, match, onChange, payerMobile, taken }:
       if (c.length === 0 && !match) onChange(asNew());
     }).catch(() => setCands([])), 300);
     return () => clearTimeout(h);
-  }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [name]); // eslint-disable-line react-hooks/exhaustive-deps -- searched once per name; a later choice must not search again or be replaced
   const used = (id: string) => taken.some((t) => t?.kind === "existing" && t.id === id);
   return (
     <li className="space-y-2 px-3 py-2.5 text-sm">
@@ -790,8 +791,8 @@ function Comparison({ lineId, draft, compared, setCompared, reissue, onReissueCh
   const oldKeys = new Set((((line?.details.tickets as Record<string, string>[] | undefined) ?? [])).map((t) => ticketKey(t.number ?? "")));
   const freshTickets = draft.passengers.flatMap((p) => p.tickets.map((t) => t.number.value)).filter((n) => n.trim() && !oldKeys.has(ticketKey(n)));
   const hasNew = line ? freshTickets.length > 0 : null;
-  useEffect(() => { onReissueCheck(hasNew); }, [hasNew]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => onReissueCheck(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onReissueCheck(hasNew); }, [hasNew, onReissueCheck]);
+  useEffect(() => () => onReissueCheck(null), [onReissueCheck]);
   const old = (line?.details.sectors as Record<string, string>[] | undefined) ?? [];
   const oldT = (line?.details.tickets as Record<string, string>[] | undefined) ?? [];
   const n = Math.max(old.length, draft.segments.length);
@@ -803,7 +804,8 @@ function Comparison({ lineId, draft, compared, setCompared, reissue, onReissueCh
   // an update that changes nothing (same flights, no new ticket number) needs no comparison tick
   const nothingDiffers = !!line && !reissue && freshTickets.length === 0
     && Array.from({ length: n }).every((_, i) => KEYS.every(([, get, k]) => oldVal(old[i], k) === (draft.segments[i] ? get(draft.segments[i]) : "")));
-  useEffect(() => { if (nothingDiffers) setCompared(true); }, [nothingDiffers]); // eslint-disable-line react-hooks/exhaustive-deps
+  // `compared` too: switching from Reissue to Update clears the tick, and there is no box to tick when nothing differs
+  useEffect(() => { if (nothingDiffers && !compared) setCompared(true); }, [nothingDiffers, compared, setCompared]);
   if (line === undefined) return <p className="text-xs text-muted">Loading the booking…</p>;
   if (line === null) return <p role="alert" className="text-xs text-red-700">That booking could not be loaded.</p>;
   const newTickets = draft.passengers.flatMap((p) => p.tickets.map((t) => `${p.name_as_issued.value}: ${t.number.value}`));

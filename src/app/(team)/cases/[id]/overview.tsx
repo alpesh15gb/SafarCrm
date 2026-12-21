@@ -159,7 +159,7 @@ function TravellersCard({ caseId, customer, travellers }: { caseId: string; cust
     setSel(travellers.map((t) => t.id));
     setExtra(travellers.filter((t) => t.id !== customer.id));
   // only when the editor opens: a page refresh (after adding a new traveller) must not wipe the ticks made so far
-  }, [edit, customer.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [edit, customer.id]); // eslint-disable-line react-hooks/exhaustive-deps -- see above
 
   const options = [
     ...(corporate ? [] : [{ id: customer.id, full_name: customer.full_name, note: "customer" }]),
