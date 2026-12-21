@@ -11,7 +11,7 @@ import { addClientPayment, addExpense, addSupplierPayment, deleteExpense, delete
 import { PAY_MODE_LABEL, SERVICE_LABEL } from "@/lib/constants";
 import { AccountSelect } from "@/components/account-select";
 import { fdate, todayIST, inr } from "@/lib/format";
-import type { Line } from "./bookings";
+import type { Line } from "./booking-types";
 
 type Pay = { id: string; receipt_no: number | null; pay_date: string; amount: number; mode: string; reference: string | null; notes: string | null; receiver: { full_name: string } | null; account?: { name: string; last4: string | null } | null };
 type Exp = { id: string; name: string; amount: number; exp_date: string };

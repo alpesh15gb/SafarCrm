@@ -13,7 +13,7 @@ import { familyMembers } from "@/actions/search";
 import { LEAD_SOURCES, SERVICE_LABEL } from "@/lib/constants";
 import { age, expiryLabel, fdate } from "@/lib/format";
 import { tripDatesProblem } from "@/lib/validate";
-import type { Line } from "./bookings";
+import type { Line } from "./booking-types";
 
 type Kase = {
   id: string; max_id: string; title: string; travel_start: string | null; travel_end: string | null; destination: string | null;

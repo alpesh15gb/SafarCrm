@@ -8,7 +8,7 @@ import { DropZone, FileItem, withHistory, type FileItemData } from "@/components
 import { attachDocument } from "@/actions/files";
 import { FILE_KINDS, SERVICE_LABEL } from "@/lib/constants";
 import { expiryLabel } from "@/lib/format";
-import type { Line } from "./bookings";
+import type { Line } from "./booking-types";
 
 export type FileRow = FileItemData & { superseded_by: string | null };
 
