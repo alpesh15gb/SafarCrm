@@ -28,6 +28,9 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return { title: data?.max_id ?? "Case" };
 }
 
+/** The booking columns every team member may read (migration 20261221000001). */
+const LINE_COLUMNS = "id, case_id, service, supplier_id, status, reference, traveller_ids, selling_price, gst, payment_due_date, supplier_due_date, notes, details, visible_to_client, service_date, summary, cancelled_at, cancel_reason, refund_to_client, sort, created_at, pricing_state, import_id";
+
 const TABS = [
   { key: "overview", label: "Overview" },
   { key: "bookings", label: "Bookings" },
@@ -50,13 +53,15 @@ export default async function CasePage({ params, searchParams }: { params: Promi
     .maybeSingle();
   if (!c) notFound();
 
-  const [{ data: money }, { data: travellers }, { data: lines }, { data: lineMoney }, { data: alerts }, { data: finishData }] = await Promise.all([
+  const [{ data: money }, { data: travellers }, { data: lines }, { data: lineMoney }, { data: costs }, { data: alerts }, { data: finishData }] = await Promise.all([
     showMoney ? sb.from("v_case_money").select("*").eq("case_id", id).single() : Promise.resolve({ data: null }),
     sb.from("case_travellers").select("customer:customers(id, full_name, title, first_name, middle_name, last_name, passport_surname, passport_given_name, gender, dob, passport_expiry, mobile)").eq("case_id", id),
-    // staff add and edit bookings too (owner, 2026-12-02); their screens never get the supplier cost or commission
-    sb.from("booking_lines").select("*, supplier:suppliers(id, name)")
+    // staff add and edit bookings too (owner, 2026-12-02); the database never gives them the supplier cost or commission,
+    // so those columns are read separately (v_booking_money), and only for the boss
+    sb.from("booking_lines").select(`${LINE_COLUMNS}, supplier:suppliers(id, name)`)
       .eq("case_id", id).order("sort").order("service_date", { nullsFirst: false }).order("created_at"),
     showMoney ? sb.from("v_line_money").select("line_id, billed, sale, cost, profit, margin").eq("case_id", id) : Promise.resolve({ data: [] }),
+    showMoney ? sb.from("v_booking_money").select("id, supplier_cost, commission_type, commission_value, commission_amount, cancellation_charge, refund_from_supplier").eq("case_id", id) : Promise.resolve({ data: [] }),
     // alerts = the open automatic reminders on this case (the Tasks page was removed, owner 2026-11-18)
     sb.from("tasks").select("id, title, due_at, notes").eq("case_id", id).neq("status", "done").order("due_at", { nullsFirst: true }),
     sb.rpc("case_finish_items", { p_case: id }),
@@ -64,8 +69,9 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const trav = (travellers ?? []).map((t) => t.customer as unknown as PaxRow);
   const customer = c.customer as { id: string; full_name: string; mobile: string; whatsapp: string | null; email: string | null; family_id: string | null; code: string; customer_type: string };
   const lm = new Map((lineMoney ?? []).map((m) => [m.line_id, m]));
-  const hideCost = (l: Record<string, unknown>) => (me.can_see_profit ? l : { ...l, supplier_cost: null, commission_type: "amount", commission_value: null, commission_amount: null, refund_from_supplier: null, cancellation_charge: null });
-  const visibleLines = (lines ?? []).map((line) => ({ ...hideCost(line), ...(showMoney ? { money: lm.get(line.id) } : {}) })) as Line[];
+  const costOf = new Map((costs ?? []).map((m) => [m.id, m]));
+  const noCost = { supplier_cost: null, commission_type: "amount", commission_value: null, commission_amount: null, refund_from_supplier: null, cancellation_charge: null };
+  const visibleLines = (lines ?? []).map((line) => ({ ...line, ...(costOf.get(line.id) ?? noCost), ...(showMoney ? { money: lm.get(line.id) } : {}) })) as unknown as Line[];
 
   const profit = money?.profit as number | null;
   const tabs = TABS.filter((entry) => showMoney || !["payments", "activity"].includes(entry.key)).map((t) => ({

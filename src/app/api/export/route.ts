@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { getMe } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { allRows } from "@/lib/supabase/all-rows";
 import { listCases, listCustomers, listSuppliers } from "@/lib/queries";
 import { REPORTS, runReport, type Col } from "@/lib/reports";
 import { SERVICE_LABEL, STATUS_LABEL, SUPPLIER_TYPE_LABEL, supplierTermsText, type Service } from "@/lib/constants";
@@ -121,7 +122,7 @@ export async function GET(req: Request) {
         ["Families", "families", "id, name, created_at"],
         ["Suppliers", "suppliers", "*"],
         ["Cases", "cases", "max_id, title, status, cancel_reason, travel_start, travel_end, destination, lead_source, tags, notes, created_at, customer:customers!cases_customer_id_fkey(code, full_name), staff:profiles!cases_assigned_to_fkey(full_name)"],
-        ["Bookings", "booking_lines", "service, status, summary, service_date, reference, supplier_cost, selling_price, commission_amount, gst, refund_to_client, refund_from_supplier, cancellation_charge, cancel_reason, payment_due_date, supplier_due_date, details, notes, created_at, case:cases(max_id), supplier:suppliers(name)"],
+        ["Bookings", "booking_lines", "id, service, status, summary, service_date, reference, selling_price, gst, refund_to_client, cancel_reason, payment_due_date, supplier_due_date, details, notes, created_at, case:cases(max_id), supplier:suppliers(name)"],
         ["Payments", "payments", "direction, pay_date, amount, mode, reference, notes, created_at, case:cases!payments_case_id_fkey(max_id), supplier:suppliers(name)"],
         ["Expenses", "expenses", "name, amount, exp_date, case:cases(max_id)"],
         ["Tasks", "tasks", "title, status, priority, due_at, completed_at, notes, auto_key, case:cases(max_id), assignee:profiles!tasks_assigned_to_fkey(full_name)"],
@@ -138,6 +139,17 @@ export async function GET(req: Request) {
           if (error) throw error;
           all.push(...((data ?? []) as unknown as Record<string, unknown>[]));
           if ((data ?? []).length < 1000) break;
+        }
+        // the cost columns are read from their own view (boss only) and put back where they were in the sheet
+        if (table === "booking_lines") {
+          type Cost = { id: string; supplier_cost: number; commission_amount: number; refund_from_supplier: number; cancellation_charge: number };
+          const costs = new Map((await allRows<Cost>(() => sb.from("v_booking_money").select("id, supplier_cost, commission_amount, refund_from_supplier, cancellation_charge").order("id"))).map((c) => [c.id, c]));
+          all.forEach((r, i) => {
+            const { id, service, status, summary, service_date, reference, selling_price, gst, refund_to_client, ...rest } = r;
+            const c = costs.get(String(id));
+            all[i] = { service, status, summary, service_date, reference, supplier_cost: c?.supplier_cost, selling_price, commission_amount: c?.commission_amount, gst,
+              refund_to_client, refund_from_supplier: c?.refund_from_supplier, cancellation_charge: c?.cancellation_charge, ...rest };
+          });
         }
         const flat = all.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k,
           v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length <= 2 ? Object.values(v).join(" ") :

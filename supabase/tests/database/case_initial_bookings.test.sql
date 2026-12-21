@@ -24,7 +24,7 @@ select is((select l.details ->> 'pnr' from public.booking_lines l join created c
   'DEMO12', 'manual flight details are saved on the booking');
 select is((select array_agg(cardinality(l.traveller_ids) order by sort) from public.booking_lines l join created c on l.case_id = (c.result ->> 'id')::uuid),
   array[2,1,1,2], 'visa bookings are individual while the other bookings include the case travellers');
-select is((select array[l.supplier_cost, l.selling_price, l.commission_amount, l.gst] from public.booking_lines l
+select is((select array[m.supplier_cost, l.selling_price, m.commission_amount, l.gst] from public.booking_lines l join public.v_booking_money m on m.id = l.id
   join created c on l.case_id = (c.result ->> 'id')::uuid where l.service = 'flight'),
   array[1000.25,1250.50,25.01,12.25]::numeric[], 'flight prices and calculated percentage commission keep their paise');
 select is((select l.pricing_state from public.booking_lines l join created c on l.case_id = (c.result ->> 'id')::uuid where l.service = 'hotel'),

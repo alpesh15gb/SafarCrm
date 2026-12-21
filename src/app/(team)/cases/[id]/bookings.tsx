@@ -459,7 +459,7 @@ function CancelDialog({ line, onClose }: { line: Line | null; onClose: () => voi
       footer={<><Button onClick={onClose}>Keep booking</Button><Button variant="primary" className="!border-red-600 !bg-red-600" disabled={pending || !v.reason.trim()}
         onClick={() => run(() => cancelLine(line.id, { reason: v.reason, cancellation_charge: v.cancellation_charge, refund_to_client: v.refund_to_client, refund_from_supplier: v.refund_from_supplier }), { then: onClose })}>Cancel booking</Button></>}>
       <div className="space-y-3">
-        <p className="text-[13px] text-muted">{SERVICE_LABEL[line.service]} {line.summary} · sold for {inr(line.selling_price)}, cost {inr(line.supplier_cost)}</p>
+        <p className="text-[13px] text-muted">{SERVICE_LABEL[line.service]} {line.summary} · sold for {inr(line.selling_price)}{me.can_see_profit && <>, cost {inr(line.supplier_cost)}</>}</p>
         <Field label="Reason" required><input className="field" autoFocus value={v.reason} onChange={(e) => setV({ ...v, reason: e.target.value })} /></Field>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Supplier cancellation charge (₹)">

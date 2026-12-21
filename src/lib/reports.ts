@@ -1,5 +1,6 @@
 import "server-only";
 import { createClient } from "./supabase/server";
+import { allRows } from "./supabase/all-rows";
 import { resolveRange } from "./range";
 import { SERVICE_LABEL, STATUS_LABEL, type Service } from "./constants";
 import { fdate } from "./format";
@@ -26,16 +27,20 @@ const sum = (rows: Record<string, unknown>[], k: string) => rows.reduce((s, r) =
 /** Costs on bookings with no supplier (QA, 2026-11-18): they are not owed to anyone in the table above, so they are
  *  listed here until a supplier is put on the booking. Confirmed or cancelled-with-a-charge bookings only. */
 async function unassignedCosts(sb: Awaited<ReturnType<typeof createClient>>) {
-  const { data, error } = await sb.from("booking_lines")
-    .select("id, service, summary, status, supplier_cost, refund_from_supplier, service_date, case:cases!inner(id, max_id, status, customer:customers!cases_customer_id_fkey(full_name))")
-    .is("supplier_id", null).neq("status", "pending").neq("case.status", "cancelled").limit(500);
+  const [{ data, error }, costs] = await Promise.all([sb.from("booking_lines")
+    .select("id, service, summary, status, service_date, case:cases!inner(id, max_id, status, customer:customers!cases_customer_id_fkey(full_name))")
+    .is("supplier_id", null).neq("status", "pending").neq("case.status", "cancelled").limit(500),
+    // confirmed: cost; cancelled: what the supplier kept (the view is empty for anyone who may not see profit)
+    allRows<{ id: string; cost: number | null }>(() => sb.from("v_booking_money").select("id, cost").is("supplier_id", null).gt("cost", 0.009).order("id")),
+  ]);
   if (error) throw new Error(error.message);
-  type L = { id: string; service: string; summary: string | null; status: string; supplier_cost: number; refund_from_supplier: number | null; service_date: string | null; case: { id: string; max_id: string; customer: { full_name: string } | null } };
+  type L = { id: string; service: string; summary: string | null; status: string; service_date: string | null; case: { id: string; max_id: string; customer: { full_name: string } | null } };
+  const costOf = new Map(costs.map((c) => [c.id, Number(c.cost)]));
   const rows = ((data ?? []) as unknown as L[])
     .map((l) => ({ case_id: l.case.id, max_id: l.case.max_id, customer: l.case.customer?.full_name ?? "",
       booking: `${SERVICE_LABEL[l.service as Service] ?? l.service}${l.summary ? ` · ${l.summary}` : ""}${l.status === "cancelled" ? " (cancelled)" : ""}`,
       service_date: l.service_date,
-      cost: Number(l.supplier_cost ?? 0) - (l.status === "cancelled" ? Number(l.refund_from_supplier ?? 0) : 0) }))
+      cost: costOf.get(l.id) ?? 0 }))
     .filter((r) => r.cost > 0.009);
   return {
     title: `Costs with no supplier (${rows.length})`,

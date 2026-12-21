@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireTeam } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { allRows } from "@/lib/supabase/all-rows";
 import { Card, Money, PageHeader, ServiceIcon, Stat, StatusBadge, Table, Tabs } from "@/components/ui";
 import { ActivityList } from "@/components/activity";
 import { PAY_MODE_LABEL, SERVICE_LABEL, SUPPLIER_TYPE_LABEL, supplierTermsText, type Service } from "@/lib/constants";
@@ -60,19 +61,23 @@ export default async function SupplierPage({ params, searchParams }: { params: P
 
 async function Ledger({ id, wallet, isBoss, canDelete }: { id: string; wallet: boolean; isBoss: boolean; canDelete: boolean }) {
   const sb = await createClient();
-  const [{ data: lines }, { data: pays }] = await Promise.all([
-    sb.from("booking_lines").select("id, service, summary, service_date, status, supplier_cost, refund_from_supplier, supplier_due_date, case:cases(id, max_id)").eq("supplier_id", id).order("created_at", { ascending: false }).limit(300),
+  const [{ data: rows }, { data: costs }, { data: pays }] = await Promise.all([
+    sb.from("booking_lines").select("id, service, summary, service_date, status, supplier_due_date, case:cases(id, max_id)").eq("supplier_id", id).order("created_at", { ascending: false }).limit(300),
+    // the cost columns come from their own view, which is empty for anyone who may not see profit
+    allRows<{ id: string; supplier_cost: number; refund_from_supplier: number }>(() => sb.from("v_booking_money").select("id, supplier_cost, refund_from_supplier").eq("supplier_id", id).order("id")).then((data) => ({ data })),
     sb.from("payments").select("id, pay_date, amount, mode, reference, account:money_accounts(name, last4), allocations:payment_allocations(amount, case:cases(id, max_id))").eq("supplier_id", id).eq("direction", "out").order("pay_date", { ascending: false }),
   ]);
+  const costOf = new Map(costs.map((c) => [c.id, c]));
+  const lines = (rows ?? []).map((l) => ({ ...l, ...costOf.get(l.id) }));
   type L = { id: string; service: Service; summary: string | null; service_date: string | null; status: string; supplier_cost: number; refund_from_supplier: number; supplier_due_date: string | null; case: { id: string; max_id: string } };
   // a payment can cover a case this staff member may not open; the case then comes back empty
   type P = { id: string; pay_date: string; amount: number; mode: string; reference: string | null; account: { name: string; last4: string | null } | null; allocations: { amount: number; case: { id: string; max_id: string } | null }[] };
   return (
     <div className="grid gap-4 xl:grid-cols-[1fr_420px]">
       <Card title="Bookings with this supplier" sub={isBoss ? undefined : "Your cases only. The totals above are for the whole agency."} pad={false}>
-        {(lines ?? []).length === 0 ? <p className="p-4 text-sm text-muted">{isBoss ? "No bookings yet." : "None of your cases has a booking with this supplier yet."}</p> : (
+        {lines.length === 0 ? <p className="p-4 text-sm text-muted">{isBoss ? "No bookings yet." : "None of your cases has a booking with this supplier yet."}</p> : (
           <Table head={["MAX ID", "Booking", "Date", "Payable", "Due by", "Status"]}>
-            {((lines ?? []) as unknown as L[]).map((l) => (
+            {(lines as unknown as L[]).map((l) => (
               <tr key={l.id}>
                 <td data-label="MAX ID" className="font-mono text-[13px] font-semibold"><Link className="hover:underline" href={`/cases/${l.case.id}?tab=payments`}>{l.case.max_id}</Link></td>
                 <td data-label="Booking">

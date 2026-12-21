@@ -34,6 +34,8 @@ export type LineInput = BookingPrice<Amount> & {
 };
 
 const n = strictAmount;
+// row-level security hides a row it blocks instead of failing, so "no row came back" must never be reported as saved
+const CANT_CHANGE = "You can't change this booking. Reload the page; it may have been deleted.";
 
 export async function saveLine(input: LineInput): Promise<ActionResult<{ id: string }>> {
   try {
@@ -88,7 +90,8 @@ export async function saveLine(input: LineInput): Promise<ActionResult<{ id: str
     if (input.id) {
       const { data, error } = await sb.from("booking_lines").update(row).eq("id", input.id).select("id, service_date").maybeSingle();
       if (error) throw error;
-      const note = data ? await fillDue(input.id, (data.service_date as string | null) ?? caseBefore?.travel_start ?? null) : "";
+      if (!data) return { ok: false, error: CANT_CHANGE };
+      const note = await fillDue(input.id, (data.service_date as string | null) ?? caseBefore?.travel_start ?? null);
       return { ok: true, data: { id: input.id }, message: `Booking saved${note}${await moved()}` };
     }
     const { data, error } = await sb.from("booking_lines").insert(row).select("id, service_date").single();
@@ -104,7 +107,7 @@ export async function saveLine(input: LineInput): Promise<ActionResult<{ id: str
 export async function duplicateLine(id: string): Promise<ActionResult<{ id: string }>> {
   try {
     const sb = await createClient();
-    const { data: l, error } = await sb.from("booking_lines").select("*").eq("id", id).single();
+    const { data: l, error } = await sb.from("booking_lines").select("service, details").eq("id", id).single();
     if (error) throw error;
     const d = { ...(l.details ?? {}) } as Record<string, unknown>;
     if (l.service === "flight" && Array.isArray(d.sectors)) {
@@ -120,15 +123,11 @@ export async function duplicateLine(id: string): Promise<ActionResult<{ id: stri
       });
     }
     if (["rail", "bus"].includes(l.service)) { Object.assign(d, { from: d.to, to: d.from, date: "", pnr: "", ticket_no: "", seats: "" }); }
-    const { data, error: ie } = await sb.from("booking_lines").insert({
-      case_id: l.case_id, service: l.service, supplier_id: l.supplier_id, status: "pending", traveller_ids: l.traveller_ids,
-      supplier_cost: l.supplier_cost, selling_price: l.selling_price, commission_type: l.commission_type, commission_value: l.commission_value,
-      gst: l.gst, notes: l.notes, details: d, sort: (l.sort ?? 0) + 1,
-      // a copy of a booking nobody has priced is not priced either
-      pricing_state: l.pricing_state ?? "entered",
-    }).select("id").single();
+    // the database copies the prices, so staff can duplicate a booking without their login ever reading the cost
+    const { data: newId, error: ie } = await sb.rpc("duplicate_booking", { p_line: id, p_details: d });
     if (ie) throw ie;
-    return { ok: true, data, message: l.service === "visa" ? "New visa file created. Change the traveller if it is for someone else." : "Line duplicated. Fill in the new dates." };
+    if (!newId) return { ok: false, error: CANT_CHANGE };
+    return { ok: true, data: { id: newId as string }, message: l.service === "visa" ? "New visa file created. Change the traveller if it is for someone else." : "Line duplicated. Fill in the new dates." };
   } catch (e) {
     return fail(e);
   }
@@ -140,18 +139,23 @@ export async function cancelLine(id: string, v: { reason: string; cancellation_c
     const bad = moneyProblem("Cancellation charge", v.cancellation_charge) ?? moneyProblem("Refund to client", v.refund_to_client) ?? moneyProblem("Refund from supplier", v.refund_from_supplier);
     if (bad) return { ok: false, error: bad };
     const sb = await createClient();
-    // a refund can never be more than what was charged: a slipped digit here would invent profit or debt
-    const { data: line } = await sb.from("booking_lines").select("supplier_cost, selling_price, gst").eq("id", id).maybeSingle();
+    // a refund can never be more than what was charged: a slipped digit here would invent profit or debt. The supplier
+    // cost comes back empty for staff; the database checks the supplier refund against it for everyone.
+    const [{ data: line }, { data: cost }] = await Promise.all([
+      sb.from("booking_lines").select("selling_price, gst").eq("id", id).maybeSingle(),
+      sb.from("v_booking_money").select("supplier_cost").eq("id", id).maybeSingle(),
+    ]);
     if (!line) return { ok: false, error: "That booking could not be found." };
     const paidByClient = Number(line.selling_price) + Number(line.gst);
     if (n(v.refund_to_client) > paidByClient + 0.009) return { ok: false, error: `The refund to the client (₹${n(v.refund_to_client)}) is more than the booking's price (₹${paidByClient}). Check the amount.` };
-    if (n(v.refund_from_supplier) > Number(line.supplier_cost) + 0.009) return { ok: false, error: `The refund from the supplier (₹${n(v.refund_from_supplier)}) is more than the supplier cost (₹${Number(line.supplier_cost)}). Check the amount.` };
+    if (cost?.supplier_cost != null && n(v.refund_from_supplier) > Number(cost.supplier_cost) + 0.009) return { ok: false, error: `The refund from the supplier (₹${n(v.refund_from_supplier)}) is more than the supplier cost (₹${Number(cost.supplier_cost)}). Check the amount.` };
     if (n(v.refund_to_client) < 0 || n(v.refund_from_supplier) < 0 || n(v.cancellation_charge) < 0) return { ok: false, error: "Refunds and charges can't be negative." };
-    const { error } = await sb.from("booking_lines").update({
-      status: "cancelled", cancel_reason: v.reason.trim(), cancellation_charge: n(v.cancellation_charge),
-      refund_to_client: n(v.refund_to_client), refund_from_supplier: n(v.refund_from_supplier),
-    }).eq("id", id);
+    const { data: done, error } = await sb.rpc("cancel_booking", {
+      p_line: id, p_reason: v.reason.trim(), p_charge: n(v.cancellation_charge),
+      p_refund_client: n(v.refund_to_client), p_refund_supplier: n(v.refund_from_supplier),
+    });
     if (error) throw error;
+    if (!done) return { ok: false, error: CANT_CHANGE };
     return { ok: true, message: "Booking cancelled. P&L updated." };
   } catch (e) {
     return fail(e);
@@ -161,8 +165,9 @@ export async function cancelLine(id: string, v: { reason: string; cancellation_c
 export async function reinstateLine(id: string): Promise<ActionResult> {
   try {
     const sb = await createClient();
-    const { error } = await sb.from("booking_lines").update({ status: "pending", cancel_reason: null, cancellation_charge: 0, refund_to_client: 0, refund_from_supplier: 0 }).eq("id", id);
+    const { data, error } = await sb.from("booking_lines").update({ status: "pending", cancel_reason: null, cancellation_charge: 0, refund_to_client: 0, refund_from_supplier: 0 }).eq("id", id).select("id");
     if (error) throw error;
+    if (!data?.length) return { ok: false, error: CANT_CHANGE };
     return { ok: true, message: "Booking reinstated" };
   } catch (e) {
     return fail(e);
@@ -199,8 +204,9 @@ export async function confirmLine(id: string): Promise<ActionResult> {
 export async function setLineVisible(id: string, visible: boolean): Promise<ActionResult> {
   try {
     const sb = await createClient();
-    const { error } = await sb.from("booking_lines").update({ visible_to_client: visible }).eq("id", id);
+    const { data, error } = await sb.from("booking_lines").update({ visible_to_client: visible }).eq("id", id).select("id");
     if (error) throw error;
+    if (!data?.length) return { ok: false, error: CANT_CHANGE };
     return { ok: true, message: visible ? "Visible to client" : "Hidden from client" };
   } catch (e) {
     return fail(e);
@@ -223,12 +229,10 @@ export async function deleteLine(id: string): Promise<ActionResult> {
 export async function updateVisa(id: string, patch: Record<string, unknown>, message?: string): Promise<ActionResult> {
   try {
     const sb = await createClient();
-    const { data: l, error } = await sb.from("booking_lines").select("service, details").eq("id", id).single();
+    // merged inside the database in one statement, so two people working on the same visa never undo each other
+    const { data, error } = await sb.rpc("update_visa_details", { p_line: id, p_patch: patch });
     if (error) throw error;
-    if (l.service !== "visa") return { ok: false, error: "This is not a visa booking." };
-    const details = { ...(l.details ?? {}), ...patch };
-    const { error: ue } = await sb.from("booking_lines").update({ details }).eq("id", id);
-    if (ue) throw ue;
+    if (!data) return { ok: false, error: "This visa can't be changed: it may have been deleted, or it is not a visa booking. Reload the page." };
     return { ok: true, message: message ?? "Visa updated" };
   } catch (e) {
     return fail(e);
