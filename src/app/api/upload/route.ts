@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createAdmin, createClient } from "@/lib/supabase/server";
 import { getMe } from "@/lib/auth";
+import { friendlyError } from "@/lib/friendly";
 import { EXT, MAX_BYTES, slug, sniff } from "@/lib/storage";
 import { SERVICE_LABEL, type Service } from "@/lib/constants";
 import { fdate } from "@/lib/format";
@@ -188,6 +189,6 @@ export async function POST(req: Request) {
     }
     return err("Unknown upload target.");
   } catch (e) {
-    return err(e instanceof Error ? e.message : "Upload failed", 500);
+    return err(friendlyError(e), 500);
   }
 }
