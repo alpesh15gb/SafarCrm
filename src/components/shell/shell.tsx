@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  LayoutDashboard, Briefcase, CheckSquare, Landmark, Users, Truck, BarChart3, Settings, Search, Plus, Bell, Menu as MenuIcon,
+  LayoutDashboard, Briefcase, Landmark, Users, Truck, BarChart3, Settings, Search, Plus, Bell, Menu as MenuIcon,
   ChevronsLeft, ChevronsRight, LogOut, UserCircle, X, CornerDownLeft, FileText, Building2, Ticket, type LucideIcon,
 } from "lucide-react";
 import { cx, Button, Avatar } from "@/components/ui";
@@ -12,21 +12,18 @@ import { Menu } from "@/components/client";
 import { searchAll, type SearchHit } from "@/actions/search";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { fdatetime } from "@/lib/format";
+import { NAV_COOKIE } from "@/lib/constants";
 import type { Me } from "@/lib/auth";
 import { NewCaseDialog } from "@/components/forms/new-case";
-import { TaskDialog } from "@/components/forms/task-dialog";
 import { CustomerQuickDialog } from "@/components/forms/customer-quick";
 import { SupplierQuickDialog } from "@/components/forms/supplier-quick";
 
 export type StaffLite = { id: string; full_name: string; role: string };
-export type NavCounts = { cases: number; tasks: number; overdue: number };
-export type NextCase = { id: string; max_id: string; title: string };
+export type NavCounts = { cases: number };
 type Ctx = {
   me: Me; staff: StaffLite[]; openNew: (k: NewKind, preset?: Record<string, unknown>) => void;
-  /** a case was just left with no open task: ask what happens next */
-  askNext: (c: NextCase | null) => void;
 };
-type NewKind = "case" | "task" | "customer" | "supplier";
+type NewKind = "case" | "customer" | "supplier";
 const AppCtx = createContext<Ctx | null>(null);
 export const useApp = () => useContext(AppCtx)!;
 
@@ -49,18 +46,32 @@ export function useIsMac() {
   );
 }
 
-export function Shell({ me, staff, agency, counts, children }: { me: Me; staff: StaffLite[]; agency: string; counts: NavCounts; children: ReactNode }) {
+const saveCollapsed = (v: boolean) => { document.cookie = `${NAV_COOKIE}=${v ? "1" : "0"}; path=/; max-age=31536000; samesite=lax`; };
+
+export function Shell({ me, staff, agency, counts, navCollapsed, children }: {
+  me: Me; staff: StaffLite[]; agency: string; counts: NavCounts; children: ReactNode;
+  /** from the cookie; null when this browser has none yet */
+  navCollapsed: boolean | null;
+}) {
   const path = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(navCollapsed ?? false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [dlg, setDlg] = useState<{ kind: NewKind; preset?: Record<string, unknown> } | null>(null);
   const isMac = useIsMac();
 
   useEffect(() => {
-    try { setCollapsed(localStorage.getItem("nav-collapsed") === "1"); } catch {}
-  }, []);
+    if (navCollapsed !== null) return;
+    // the choice used to be kept in localStorage: carry it over once
+    try { if (localStorage.getItem("nav-collapsed") === "1") { setCollapsed(true); saveCollapsed(true); } } catch {}
+  }, [navCollapsed]);
   useEffect(() => setMobileOpen(false), [path]);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") setMobileOpen(false); };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [mobileOpen]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.closest("input,textarea,select,[contenteditable]");
@@ -76,12 +87,12 @@ export function Shell({ me, staff, agency, counts, children }: { me: Me; staff: 
 
   function toggle() {
     const v = !collapsed; setCollapsed(v);
-    try { localStorage.setItem("nav-collapsed", v ? "1" : "0"); } catch {}
+    saveCollapsed(v);
   }
 
   // "profit" items (money accounts) are for the boss and staff who may see profit
   const nav = NAV.filter((n) => (!("boss" in n) || !n.boss || me.role === "boss") && (!("profit" in n) || !n.profit || me.role === "boss" || me.can_see_profit));
-  const ctx: Ctx = { me, staff, openNew: (kind, preset) => setDlg({ kind, preset }), askNext: () => {} };   // Tasks were removed (owner, 2026-11-18): nothing asks for a next step any more
+  const ctx: Ctx = { me, staff, openNew: (kind, preset) => setDlg({ kind, preset }) };
   const mini = collapsed && !mobileOpen;
 
   const sidebar = (
@@ -101,7 +112,6 @@ export function Shell({ me, staff, agency, counts, children }: { me: Me; staff: 
           const active = path === n.href || path.startsWith(n.href + "/");
           const I = n.icon;
           const c = n.count ? counts[n.count] : 0;
-          const hot = false;
           return (
             <Link
               key={n.href}
@@ -117,8 +127,8 @@ export function Shell({ me, staff, agency, counts, children }: { me: Me; staff: 
               <I className={cx("h-[18px] w-[18px] shrink-0", active ? "text-coral" : "text-slate-500 group-hover:text-slate-300")} />
               {!mini && <span className="flex-1">{n.label}</span>}
               {c > 0 && (mini
-                ? <span className={cx("absolute right-1.5 top-1.5 h-2 w-2 rounded-full", hot ? "bg-coral" : "bg-slate-500")} />
-                : <span className={cx("rounded-full px-1.5 py-px text-[11px] font-semibold tabular", hot ? "bg-coral text-white" : "bg-white/10 text-slate-300")}>{c}</span>)}
+                ? <span className={"absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-slate-500"} />
+                : <span className={"rounded-full bg-white/10 px-1.5 py-px text-[11px] font-semibold tabular text-slate-300"}>{c}</span>)}
             </Link>
           );
         })}
@@ -200,7 +210,6 @@ export function Shell({ me, staff, agency, counts, children }: { me: Me; staff: 
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNew={(kind) => { setPaletteOpen(false); setDlg({ kind }); }} nav={nav} />
       <NewCaseDialog open={dlg?.kind === "case"} onClose={() => setDlg(null)} preset={dlg?.preset} />
-      <TaskDialog open={dlg?.kind === "task"} onClose={() => setDlg(null)} preset={dlg?.preset} />
       <CustomerQuickDialog open={dlg?.kind === "customer"} onClose={() => setDlg(null)} />
       <SupplierQuickDialog open={dlg?.kind === "supplier"} onClose={() => setDlg(null)} />
     </AppCtx.Provider>
@@ -242,6 +251,7 @@ function CommandPalette({ open, onClose, onNew, nav }: { open: boolean; onClose:
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -255,10 +265,22 @@ function CommandPalette({ open, onClose, onNew, nav }: { open: boolean; onClose:
   }, [open]);
   useEffect(() => {
     const t = q.trim();
-    if (t.length < 2) { setHits([]); return; }
+    setFailed(false);
+    if (t.length < 2) { setHits([]); setLoading(false); return; }
+    // answers can come back out of order: only the one for what is typed now is shown
+    let current = true;
     setLoading(true);
-    const h = setTimeout(async () => { setHits(await searchAll(t)); setSel(0); setLoading(false); }, 180);
-    return () => clearTimeout(h);
+    const h = setTimeout(async () => {
+      try {
+        const found = await searchAll(t);
+        if (current) { setHits(found); setSel(0); }
+      } catch {
+        if (current) { setHits([]); setFailed(true); }
+      } finally {
+        if (current) setLoading(false);
+      }
+    }, 180);
+    return () => { current = false; clearTimeout(h); };
   }, [q]);
 
   const items: PItem[] = useMemo(() => {
@@ -303,7 +325,7 @@ function CommandPalette({ open, onClose, onNew, nav }: { open: boolean; onClose:
         </div>
         <div ref={list} className="max-h-[min(60vh,440px)] overflow-y-auto p-2">
           {q.trim().length >= 2 && !loading && items.length === 0 && (
-            <div className="px-3 py-10 text-center text-sm text-muted">No matches for “{q}”.</div>
+            <div className="px-3 py-10 text-center text-sm text-muted">{failed ? "The search didn't work. Check your connection and try again." : <>No matches for “{q}”.</>}</div>
           )}
           {items.map((it, i) => {
             const head = i === 0 || items[i - 1].group !== it.group ? it.group : null;
@@ -364,7 +386,8 @@ function BellButton({ userId }: { userId: string }) {
             bn.onclick = () => { window.focus(); if (n.link) router.push(n.link); };
           }
         } catch {}
-        router.refresh();
+        // reload the page only when the notification is about what is on screen; otherwise the bell is enough
+        try { if (n.link && new URL(n.link, window.location.origin).pathname === window.location.pathname) router.refresh(); } catch {}
       })
       .subscribe();
     return () => { alive = false; sb.removeChannel(ch); };

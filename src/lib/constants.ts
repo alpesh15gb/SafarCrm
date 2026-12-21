@@ -229,3 +229,6 @@ export const RELATION_GENDER: Record<string, "Male" | "Female"> = {
   Wife: "Female", Husband: "Male", Son: "Male", Daughter: "Female", Father: "Male", Mother: "Female", Brother: "Male", Sister: "Female",
   Grandfather: "Male", Grandmother: "Female", Grandson: "Male", Granddaughter: "Female", "Daughter-in-law": "Female", "Son-in-law": "Male",
 };
+
+/** Cookie holding whether the sidebar is collapsed, so the server draws it the right width from the start. */
+export const NAV_COOKIE = "nav-collapsed";
