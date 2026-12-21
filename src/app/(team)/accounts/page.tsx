@@ -4,7 +4,7 @@ import { BookOpen } from "lucide-react";
 import { requireTeam } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PageHeader, btnClass } from "@/components/ui";
-import { MoneyAccountsTab, type AccountRow } from "../settings/client";
+import { MoneyAccountsTab, type AccountRow } from "../settings/money-accounts";
 
 export const metadata = { title: "Accounts" };
 

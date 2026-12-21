@@ -3,7 +3,12 @@ import { createClient } from "@/lib/supabase/server";
 import { PageHeader, Tabs } from "@/components/ui";
 import { redirect } from "next/navigation";
 import { imageDataUrl } from "@/lib/storage";
-import { DataTab, GeneralTab, LookupsTab, PortalTab, RemindersTab, UsersTab } from "./client";
+import { DataTab } from "./data";
+import { GeneralTab } from "./general";
+import { LookupsTab } from "./lookups";
+import { PortalTab } from "./portal";
+import { RemindersTab } from "./reminders";
+import { UsersTab } from "./users";
 
 export const metadata = { title: "Settings" };
 
