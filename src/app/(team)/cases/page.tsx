@@ -91,7 +91,6 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
         services: Array.from(new Set(r.lines.filter((l) => l.status !== "cancelled").map((l) => l.service))),
         due: Number(r.money?.due ?? 0), sale: Number(r.money?.sale ?? 0),
         loss: me.can_see_profit && r.money?.profit != null && Number(r.money.profit) < 0,
-        work: null,
       }))} /> : (
       <Card pad={false}>
         {rows.length === 0 ? (

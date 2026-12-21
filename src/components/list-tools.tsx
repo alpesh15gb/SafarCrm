@@ -28,7 +28,7 @@ export function SearchBox({ placeholder }: { placeholder: string }) {
   );
 }
 
-export function NewButton({ kind, label, preset, variant = "primary", className }: { kind: "case" | "task" | "customer" | "supplier"; label: string; preset?: Record<string, unknown>; variant?: "primary" | "secondary"; className?: string }) {
+export function NewButton({ kind, label, preset, variant = "primary", className }: { kind: "case" | "customer" | "supplier"; label: string; preset?: Record<string, unknown>; variant?: "primary" | "secondary"; className?: string }) {
   const { openNew } = useApp();
   return (
     <Button variant={variant} className={className} onClick={() => openNew(kind, preset)}>
