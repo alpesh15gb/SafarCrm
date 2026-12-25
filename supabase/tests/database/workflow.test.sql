@@ -5,7 +5,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(57);
+select plan(60);
 
 create temp table r (k text primary key, v text);
 grant all on r to authenticated;
@@ -221,15 +221,19 @@ select is((select v from r where k = 'other_source'), '0', 'an unrelated client 
 select is((select v from r where k = 'other_customers'), '0', 'an unrelated client cannot list customers');
 
 -- ================================================================== A6: required work blocks completion; overrides are recorded
--- a case with no booking cannot be completed at all, not even by the boss with a reason (QA, 2026-11-18)
+-- a case with no booking: listed as open work, and closed by its staff with a reason (owner, 2026-12-25)
+insert into public.cases (id, customer_id, title, assigned_to, created_by, status) values
+  ('00000000-0000-0000-0000-0000000ca5e9', '00000000-0000-0000-0000-00000000c003', 'Enquiry only', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000a1', 'enquiry');
 set local role authenticated;
-set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000b1","role":"authenticated"}';
-do $$ begin
-  perform public.complete_case('00000000-0000-0000-0000-0000000ca5e2', 'nothing booked');
-  insert into r values ('complete_empty', 'ok');
-exception when others then insert into r values ('complete_empty', sqlerrm); end $$;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}';
+insert into r select 'empty_noreason', public.complete_case('00000000-0000-0000-0000-0000000ca5e9', null)::text;
+insert into r select 'empty_reason', public.complete_case('00000000-0000-0000-0000-0000000ca5e9', 'Client did not go ahead') ->> 'completed';
 reset role; reset request.jwt.claims;
-select ok((select v from r where k = 'complete_empty') like 'no_booking:%', 'a case with no booking cannot be completed');
+select is((select (v::jsonb) ->> 'completed' from r where k = 'empty_noreason'), 'false', 'a case with no booking does not close without a reason');
+select is((select (v::jsonb) #>> '{readiness,loose_ends,0,code}' from r where k = 'empty_noreason'), 'no_booking', 'and says that no booking was added');
+select is((select v from r where k = 'empty_reason'), 'true', 'its staff can close it with a reason');
+select ok((select status = 'completed' and notes like '%no booking was added%Client did not go ahead%' from public.cases where id = '00000000-0000-0000-0000-0000000ca5e9'),
+  'the missing booking and the reason are kept in the notes');
 insert into public.booking_lines (case_id, service, status, traveller_ids, supplier_cost, selling_price, gst, details) values
   ('00000000-0000-0000-0000-0000000ca5e2', 'other', 'confirmed', '{}', 800, 1000, 0, '{"title":"Child ticket"}');
 insert into public.tasks (title, case_id, assigned_to, created_by, blocking) values

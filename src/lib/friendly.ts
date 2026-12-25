@@ -22,7 +22,6 @@ export const FRIENDLY: [Match, Message][] = [
   ["invalid_amount", (msg) => `That amount isn't a number${msg.match(/"([^"]*)"/) ? `: “${msg.match(/"([^"]*)"/)![1]}”` : ""}. Use digits, e.g. 12500.`],
   ["cancel_blocked_confirmed", "This case has confirmed bookings. Cancel each one on the Bookings tab first, so refunds and supplier charges are recorded. Then cancel the case."],
   ["cancel_blocked_supplier_paid", "A supplier has already been paid on this case. Cancel each booking on the Bookings tab first and enter what the supplier refunds. Then cancel the case."],
-  ["no_booking:", "This case has no booking, so there is nothing to complete. Add the booking, or cancel the case if the client is not going ahead."],
   ["override_not_permitted", "Required work is still open (blocking tasks, ticket imports or documents). Only the boss can complete a case past that."],
   ["override_needs_reason", "Give a reason for completing with open items."],
   ["case_completion_direct", "Use Completed from the case page so open items are checked."],
