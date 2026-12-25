@@ -261,7 +261,7 @@ export function Tabs({ tabs, active, base }: { tabs: { key: string; label: React
   );
 }
 
-export function Chips({ items, param, current, base, allLabel = "All" }: { items: { value: string; label: string }[]; param: string; current?: string; base: Record<string, string | undefined>; allLabel?: string }) {
+export function Chips({ items, param, current, base, allLabel = "All" }: { items: { value: string; label: string }[]; param: string; current?: string; base: Record<string, string | undefined>; /** null: no "all" chip */ allLabel?: string | null }) {
   const href = (v?: string) => {
     const q = new URLSearchParams();
     Object.entries(base).forEach(([k, val]) => val && k !== param && k !== "page" && q.set(k, val));
@@ -271,7 +271,7 @@ export function Chips({ items, param, current, base, allLabel = "All" }: { items
   };
   return (
     <div className="flex flex-wrap gap-1.5">
-      {[{ value: "", label: allLabel }, ...items].map((i) => (
+      {[...(allLabel === null ? [] : [{ value: "", label: allLabel }]), ...items].map((i) => (
         <Link
           key={i.value}
           href={href(i.value || undefined)}

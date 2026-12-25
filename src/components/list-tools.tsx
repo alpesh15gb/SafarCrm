@@ -5,7 +5,8 @@ import { Plus, Search } from "lucide-react";
 import { Button } from "./ui";
 import { useApp } from "./shell/shell";
 
-export function SearchBox({ placeholder }: { placeholder: string }) {
+/** clears: a filter that a new search drops, so the search looks everywhere (it can be picked again afterwards). */
+export function SearchBox({ placeholder, clears }: { placeholder: string; clears?: string }) {
   const router = useRouter();
   const path = usePathname();
   const sp = useSearchParams();
@@ -14,12 +15,13 @@ export function SearchBox({ placeholder }: { placeholder: string }) {
     const h = setTimeout(() => {
       if ((sp.get("q") ?? "") === q) return;
       const p = new URLSearchParams(sp.toString());
+      if (clears && q && !p.get("q")) p.delete(clears);
       if (q) p.set("q", q); else p.delete("q");
       p.delete("page");
       router.replace(`${path}?${p}`, { scroll: false });
     }, 300);
     return () => clearTimeout(h);
-  }, [q, sp, path, router]);
+  }, [q, sp, path, router, clears]);
   return (
     <div className="relative w-full max-w-sm">
       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />

@@ -7,7 +7,8 @@ import { Card, Chips, Empty, LossDot, Money, PageHeader, Pager, Person, ServiceI
 import { CaseBoard, type BoardCase } from "./board";
 import { NewButton, SearchBox } from "@/components/list-tools";
 import { CaseStar } from "@/components/case-star";
-import { CASE_STATUSES, SERVICES, SERVICE_LABEL, STATUS_LABEL } from "@/lib/constants";
+import { SERVICES, SERVICE_LABEL, STATUS_LABEL } from "@/lib/constants";
+import { CASE_TABS, FOLLOW_UP_STAGES, shownStatus, tabOf } from "@/lib/case-tabs";
 import { fdate, fdatetime } from "@/lib/format";
 import { BOX_LABEL } from "@/lib/case-overview";
 
@@ -18,20 +19,22 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const sb = await createClient();
   const board = sp.view === "board";
-  // the list opens on open cases; "All" shows everything, and a search looks through every case
-  // "Active" includes a completed case whose trip is still ahead, so it is not limited to open cases
-  const listSp: SP = { ...sp, status: sp.status === "all" ? undefined : sp.status ?? (sp.q || sp.quick === "active" || sp.box ? undefined : "open") };
-  const [{ rows, count, page }, { data: staff }] = await Promise.all([
-    board ? boardCases(sp) : listCases(listSp),
+  // the list opens on the cases to follow up; booked ones have their own tab (owner, 2026-12-25)
+  const status = shownStatus(sp);
+  const listSp: SP = { ...sp, status };
+  const base: SP = board ? sp : listSp;   // the filters below keep the tab you are on
+  const [{ rows, count, page, tabCounts }, { data: staff }] = await Promise.all([
+    board ? boardCases(sp) : listCases(listSp, false, true),
     sb.from("profiles").select("id, full_name").in("role", ["boss", "staff"]).eq("active", true).order("full_name"),
   ]);
   // open alerts per case (automatic reminders; tasks were removed, owner 2026-11-18)
   const alerts = await alertsForCases(rows.map((r) => r.id));
   const dueBy = endOfTodayIST();
   const boss = me.role === "boss";
-  const qs = new URLSearchParams(Object.entries(sp).filter(([k, v]) => v && k !== "page" && k !== "view") as [string, string][]).toString();
+  const qs = new URLSearchParams(Object.entries(base).filter(([k, v]) => v && k !== "page" && k !== "view") as [string, string][]).toString();
+  const tabHref = (t: string) => `/cases?${new URLSearchParams(Object.entries({ ...sp, status: t, page: undefined, view: undefined }).filter(([, x]) => x) as [string, string][])}`;
   const viewHref = (v: string) => `/cases?${new URLSearchParams(Object.entries({ ...sp, view: v, page: undefined, ...(v === "board" ? { status: undefined } : {}) }).filter(([, x]) => x) as [string, string][])}`;
-  const filtered = Object.keys(sp).some((k) => k !== "page" && sp[k]);
+  const filtered = Object.keys(sp).some((k) => !["page", "view", "status"].includes(k) && sp[k]);
 
   return (
     <>
@@ -52,10 +55,25 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
           </>
         }
       />
+      {/* booked cases apart from the ones still to follow up; the numbers follow the filters below */}
+      {!board && (
+        <nav aria-label="Cases by stage" className="mb-4 flex gap-1 overflow-x-auto border-b border-line">
+          {CASE_TABS.map((t) => {
+            const on = tabOf(status) === t.value;
+            return (
+              <Link key={t.value} href={tabHref(t.value)} scroll={false} aria-current={on ? "page" : undefined}
+                className={cx("inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-[13px] font-medium transition-colors", on ? "border-coral text-ink" : "border-transparent text-muted hover:text-ink")}>
+                {t.label}
+                <span className={cx("rounded-full px-1.5 text-[11px] font-semibold tabular", on ? "bg-coral-soft text-coral-dark" : "bg-gray-100 text-muted")}>{tabCounts?.[t.value] ?? 0}</span>
+              </Link>
+            );
+          })}
+        </nav>
+      )}
       <div className="mb-4 space-y-2.5">
-        <SearchBox placeholder="Search by MAX ID, customer, mobile or place" />
+        <SearchBox placeholder="Search by MAX ID, customer, mobile or place" clears="status" />
         {/* the questions asked most of a long list, one tap each (owner, 2026-11-18) */}
-        <Chips param="quick" current={sp.quick} base={sp} allLabel={sp.status && sp.status !== "open" ? "Everything" : "All open"} items={[
+        <Chips param="quick" current={sp.quick} base={base} allLabel="Everything" items={[
           { value: "starred", label: "⭐ Starred" }, { value: "active", label: "Active" }, { value: "attention", label: "Needs attention" },
           { value: "week", label: "Travelling this week" }, ...(boss ? [{ value: "payment", label: "Payment due" }] : []), { value: "visa", label: "Visa pending" },
         ]} />
@@ -63,23 +81,24 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
         {sp.box && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] bg-sky-50 px-3 py-2 text-[13px] text-sky-900">
             <span>Showing <b className="font-semibold">{BOX_LABEL[sp.box] ?? "cases from the dashboard"}</b> (active cases, from the dashboard)</span>
-            <Link href={`?${new URLSearchParams(Object.entries(sp).filter(([k, v]) => v && k !== "box" && k !== "page") as [string, string][])}`} className="link">Show all cases</Link>
+            <Link href={`?${new URLSearchParams(Object.entries(base).filter(([k, v]) => v && k !== "box" && k !== "page") as [string, string][])}`} className="link">Show all cases</Link>
           </div>
         )}
         {/* the filters used now and then stay folded away until one of them is in use */}
-        <details open={!!(sp.service || sp.date || sp.staff || (sp.status && sp.status !== "open"))} className="group">
+        <details open={!!(sp.service || sp.date || sp.staff || ["enquiry", "quoted", "confirmed", "cancelled"].includes(status))} className="group">
           <summary className="inline-flex cursor-pointer select-none list-none items-center gap-1 text-[13px] font-medium text-muted hover:text-ink">
             <span className="inline-block transition-transform group-open:rotate-90">›</span> More filters
           </summary>
           <div className="mt-2.5 space-y-2.5">
-          {!board && <Chips param="status" current={sp.status === "open" ? undefined : sp.status ?? (sp.q ? "all" : undefined)} base={sp} allLabel="Open" items={[{ value: "all", label: "All" }, ...CASE_STATUSES.map((s) => ({ value: s, label: STATUS_LABEL[s] }))]} />}
-            <Chips param="service" current={sp.service} base={sp} allLabel="All services" items={SERVICES.map((s) => ({ value: s, label: SERVICE_LABEL[s] }))} />
-            <Chips param="date" current={sp.date} base={sp} allLabel="Any date" items={[
+            {/* one stage at a time; Booked and Completed are tabs */}
+            {!board && <Chips param="status" current={status} base={sp} allLabel={null} items={[{ value: "followup", label: "All follow-up" }, ...[...FOLLOW_UP_STAGES, "cancelled"].map((s) => ({ value: s, label: STATUS_LABEL[s] }))]} />}
+            <Chips param="service" current={sp.service} base={base} allLabel="All services" items={SERVICES.map((s) => ({ value: s, label: SERVICE_LABEL[s] }))} />
+            <Chips param="date" current={sp.date} base={base} allLabel="Any date" items={[
               { value: "travelling", label: "Travelling now" }, { value: "upcoming", label: "Travel in next 30 days" },
               { value: "this_month", label: "Created this month" }, { value: "last_month", label: "Created last month" },
             ]} />
             {(me.role === "boss" || me.can_see_all_cases) && (
-              <Chips param="staff" current={sp.staff} base={sp} allLabel="All staff" items={[{ value: me.id, label: "Mine" }, ...(staff ?? []).filter((s) => s.id !== me.id).map((s) => ({ value: s.id, label: s.full_name }))]} />
+              <Chips param="staff" current={sp.staff} base={base} allLabel="All staff" items={[{ value: me.id, label: "Mine" }, ...(staff ?? []).filter((s) => s.id !== me.id).map((s) => ({ value: s.id, label: s.full_name }))]} />
             )}
             <a className="inline-flex items-center gap-1.5 text-[13px] link" href={`/api/export?export=cases&${qs}`}><Download className="h-3.5 w-3.5" />Export this list to Excel</a>
           </div>
@@ -95,6 +114,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
       <Card pad={false}>
         {rows.length === 0 ? (
           filtered ? <Empty text="No cases match these filters." action={<LinkButton href="/cases">Clear filters</LinkButton>} />
+            : (tabCounts?.all ?? 0) > 0 ? <Empty text={status === "followup" ? "Nothing to follow up: every open case is booked." : "No cases here."} />
             : <Empty text="No cases yet. Create your first case." action={<NewButton kind="case" label="New case" />} />
         ) : (
           <Table head={["MAX ID", "Case", "Travel", "Services", "Owner", "Stage", "Alerts", ...(boss ? ["Due from client", "Profit"] : [])]}>
@@ -142,7 +162,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
             })}
           </Table>
         )}
-        <Pager page={page} total={count} perPage={PER_PAGE} base={sp} />
+        <Pager page={page} total={count} perPage={PER_PAGE} base={base} />
       </Card>
       )}
     </>
@@ -153,5 +173,5 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
 async function boardCases(sp: SP) {
   const base = { ...sp, page: undefined, view: undefined };
   const [open, done] = await Promise.all([listCases({ ...base, status: "open" }, true), listCases({ ...base, status: "completed" })]);
-  return { rows: [...open.rows, ...done.rows], count: open.count + Math.min(done.count, 25), page: 1 };
+  return { rows: [...open.rows, ...done.rows], count: open.count + Math.min(done.count, 25), page: 1, tabCounts: undefined };
 }

@@ -3,6 +3,7 @@ import { getMe } from "./auth";
 import { createClient } from "./supabase/server";
 import { allRows } from "./supabase/all-rows";
 import { monthRange, todayIST } from "./format";
+import { CASE_TABS, FOLLOW_UP_STAGES, type CaseTab } from "./case-tabs";
 
 export const PER_PAGE = 25;
 export type SP = Record<string, string | undefined>;
@@ -47,7 +48,8 @@ export type CaseRow = {
   money?: { billed: number; received: number; due: number; profit: number | null; margin: number | null; sale: number };
 };
 
-export async function listCases(sp: SP, all = false) {
+/** One page of cases (or all of them). tabs: also count what each tab of the list holds under the same filters. */
+export async function listCases(sp: SP, all = false, tabs = false) {
   const sb = await createClient();
   const page = Math.max(1, Number(sp.page) || 1);
   const money = (await getMe())?.role === "boss";
@@ -91,12 +93,13 @@ export async function listCases(sp: SP, all = false) {
       .or(phone.length >= 4 ? `full_name.ilike.%${term}%,mobile.ilike.%${phone}%` : `full_name.ilike.%${term}%`).limit(40);
     custIds = (data ?? []).map((c) => c.id as string);
   }
-  const make = () => {
+  const make = (status = sp.status) => {
   let q = ids ? sb.rpc("cases_by_ids", { p_ids: ids }, { count: "exact" }).select(sel) : sb.from("cases").select(sel, { count: "exact" });
   if (sp.quick === "starred") q = q.eq("starred", true);
   if (sp.quick === "week") q = q.gte("travel_start", todayIST()).lte("travel_start", todayIST(7));
-  if (sp.status === "open") q = q.not("status", "in", "(completed,cancelled)");
-  else if (sp.status) q = q.eq("status", sp.status);
+  if (status === "open") q = q.not("status", "in", "(completed,cancelled)");
+  else if (status === "followup") q = q.in("status", FOLLOW_UP_STAGES);
+  else if (status && status !== "all") q = q.eq("status", status);
   if (sp.service) q = q.eq("lines.service", sp.service);
   if (sp.staff) q = q.eq("assigned_to", sp.staff);
   if (sp.customer) q = q.eq("customer_id", sp.customer);
@@ -116,17 +119,26 @@ export async function listCases(sp: SP, all = false) {
   // the boss's starred cases always come first; open cases then by nearest travel date (what needs doing soonest),
   // anything else newest first
   q = q.order("starred", { ascending: false });
-  const byTravel = sp.date === "upcoming" || sp.quick === "week" || sp.status === "open";
+  const byTravel = sp.date === "upcoming" || sp.quick === "week" || ["open", "followup", "booked"].includes(status ?? "");
   q = byTravel ? q.order("travel_start", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false }) : q.order("created_at", { ascending: false });
   return q.order("id");
   };
-  const { rows, count } = await fetchRows<CaseRow>(make, page, all);
+  // counted with a one-row page, not a HEAD request: that would put the id list back into the web address
+  const [{ rows, count }, ...counted] = await Promise.all([
+    fetchRows<CaseRow>(() => make(), page, all),
+    ...(tabs ? CASE_TABS : []).map(async (t) => {
+      const { count: n, error } = await make(t.value).range(0, 0);
+      if (error) throw error;
+      return [t.value, n ?? 0] as const;
+    }),
+  ]);
+  const tabCounts = Object.fromEntries(counted) as Partial<Record<CaseTab, number>>;
   if (money && rows.length) {
     const m = await byIds(rows.map((r) => r.id), (ids) => sb.from("v_case_money").select("case_id, billed, received, due, profit, margin, sale").in("case_id", ids));
     const byId = new Map(m.map((x) => [x.case_id, x]));
     rows.forEach((r) => (r.money = byId.get(r.id) as CaseRow["money"]));
   }
-  return { rows, count, page };
+  return { rows, count, page, tabCounts };
 }
 
 /** End of today in IST, as an instant: alerts due before it "need attention". */
